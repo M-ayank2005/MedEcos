@@ -32,3 +32,9 @@ Welcome to the **MedEcos Technical Architecture Hub**. This folder contains deta
 8. **[08_Health_Vault_Medical_Locker_Architecture.md](./08_Health_Vault_Medical_Locker_Architecture.md)**
    - Secure digital Health Vault & Medical Locker architecture inside MedEcos. Details custom and default folder management (`FolderModel`), multi-format document handling (`MedicalDocumentModel` supporting PDF, Gallery photos, and Camera capture), local/cloud persistence (`HealthVaultService` + `SharedPreferences`), and UI flows (`HealthVaultScreen` & `FolderDetailsScreen`).
 
+9. **[09_Project_Audit_and_Feature_Roadmap.md](./09_Project_Audit_and_Feature_Roadmap.md)**
+   - End-Semester engineering audit comparing the Mid-Semester presentations against the actual repository (`Backend/` & `Frontend/med_ecos_app/`). Documents verified security vulnerabilities, workflow bugs, and prioritized improvements/extensions for locality deployment.
+
+10. **[10_EndSem_Implementation_Plan.md](./10_EndSem_Implementation_Plan.md)**
+    - Detailed 6-week End-Semester implementation plan covering new Mongoose schemas (`HealthFolder`, `HealthDocument`, `ConsentGrant`, `ShareLink`, `AuditLog`), API contracts, protected document sharing flows, locality pharmacy/lab loops, testing, and Docker/CI deployment.
+
