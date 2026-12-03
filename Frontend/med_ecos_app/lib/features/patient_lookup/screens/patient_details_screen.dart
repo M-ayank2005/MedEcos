@@ -1,6 +1,10 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../../../core/theme/app_colors.dart';
+import '../../../core/utils/constants.dart';
 import '../../../core/models/patient_model.dart';
 import '../../../core/services/api_service.dart';
 import '../../prescription/screens/doctor_prescription_form_screen.dart' as doctor;
@@ -24,6 +28,7 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> {
   String _userRole = 'Doctor';
   Patient? _patient;
   List<dynamic> _prescriptions = [];
+  List<dynamic> _labOrders = [];
   bool _loading = true;
   bool _consentRequired = false;
   bool _requestingConsent = false;
@@ -50,6 +55,7 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> {
     }
 
     List<dynamic> prescriptionsFromServer = [];
+    List<dynamic> labOrdersFromServer = [];
     bool consentRequired = false;
     try {
       prescriptionsFromServer = await ApiService().fetchAllPrescriptionsForPatient(widget.patientId);
@@ -57,9 +63,23 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> {
       consentRequired = true;
     }
 
+    if (_userRole == 'Doctor' && !consentRequired) {
+      try {
+        final token = prefs.getString('jwt_token') ?? '';
+        final labRes = await http.get(
+          Uri.parse('${AppConstants.apiBaseUrl}/api/v1/doctor/patients/${widget.patientId}/lab-orders'),
+          headers: {'Authorization': 'Bearer $token'},
+        );
+        if (labRes.statusCode == 200) {
+          labOrdersFromServer = jsonDecode(labRes.body) as List<dynamic>;
+        }
+      } catch (_) {}
+    }
+
     if (mounted) {
       setState(() {
         _prescriptions = prescriptionsFromServer;
+        _labOrders = labOrdersFromServer;
         _consentRequired = consentRequired;
         _loading = false;
       });
@@ -293,6 +313,43 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> {
                 );
               },
             ),
+            if (_userRole == 'Doctor' && !_consentRequired) ...[
+              const SizedBox(height: 32),
+              Text("Diagnostic Lab Reports", style: Theme.of(context).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.bold)),
+              const SizedBox(height: 12),
+              if (_labOrders.isEmpty)
+                const Text("No lab reports found for this patient.")
+              else
+                ..._labOrders.map((order) {
+                  final pdfUrl = order['reportPdf']?.toString() ?? '';
+                  return Card(
+                    margin: const EdgeInsets.only(bottom: 10),
+                    child: ListTile(
+                      leading: const CircleAvatar(
+                        backgroundColor: AppColors.doctorLight,
+                        child: Icon(Icons.biotech, color: AppColors.doctorPrimary),
+                      ),
+                      title: Text(order['testName'] ?? 'Lab Test', style: const TextStyle(fontWeight: FontWeight.bold)),
+                      subtitle: Text(
+                        'Status: ${order['status'] ?? 'Pending'}'
+                        '${order['resultSummary'] != null && order['resultSummary'].toString().isNotEmpty ? '\nSummary: ${order['resultSummary']}' : ''}',
+                      ),
+                      trailing: pdfUrl.isNotEmpty
+                          ? IconButton(
+                              icon: const Icon(Icons.picture_as_pdf, color: Colors.red),
+                              tooltip: 'Open Lab Report PDF',
+                              onPressed: () async {
+                                final uri = Uri.parse(pdfUrl);
+                                if (await canLaunchUrl(uri)) {
+                                  await launchUrl(uri, mode: LaunchMode.externalApplication);
+                                }
+                              },
+                            )
+                          : null,
+                    ),
+                  );
+                }),
+            ],
           ],
         ),
       ),

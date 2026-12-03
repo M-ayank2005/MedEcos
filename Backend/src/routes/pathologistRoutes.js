@@ -170,6 +170,15 @@ router.put('/orders/:id/status', protect, authorize('Pathologist'), medicalUploa
         if (!existingOrder) return res.status(404).json({ message: 'Order not found' });
 
         const updateData = { status };
+        if (req.body.notes !== undefined) updateData.notes = req.body.notes;
+        if (req.body.resultSummary !== undefined) updateData.resultSummary = req.body.resultSummary;
+        if (req.body.structuredResults !== undefined) {
+            try {
+                updateData.structuredResults = typeof req.body.structuredResults === 'string'
+                    ? JSON.parse(req.body.structuredResults)
+                    : req.body.structuredResults;
+            } catch (_) {}
+        }
         if (status === 'Completed') {
             updateData.dateCompleted = Date.now();
             

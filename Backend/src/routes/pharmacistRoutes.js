@@ -233,6 +233,30 @@ router.post('/inventory', protect, authorize('Pharmacist'), async (req, res) => 
     }
 });
 
+// Inventory Stock & Expiry Alerts
+router.get('/inventory/alerts', protect, authorize('Pharmacist'), async (req, res) => {
+    try {
+        const allItems = await Inventory.find({ pharmacistId: req.user.id });
+        const now = new Date();
+        const soon = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
+
+        const outOfStock = allItems.filter(i => i.quantity <= 0);
+        const lowStock = allItems.filter(i => i.quantity > 0 && i.quantity <= 10);
+        const expired = allItems.filter(i => i.expiryDate && new Date(i.expiryDate) <= now);
+        const expiringSoon = allItems.filter(i => i.expiryDate && new Date(i.expiryDate) > now && new Date(i.expiryDate) <= soon);
+
+        res.json({
+            outOfStock,
+            lowStock,
+            expired,
+            expiringSoon
+        });
+    } catch (error) {
+        console.error(error);
+        res.status(500).json({ message: 'Server error fetching inventory alerts' });
+    }
+});
+
 const Bill = require('../models/Bill');
 
 // Generate Bill
@@ -269,27 +293,72 @@ router.post('/bills', protect, authorize('Pharmacist'), async (req, res) => {
             }
         }
 
-        // Deduct inventory
-        for (let item of medicines) {
-            const inventoryItem = await Inventory.findOne({ 
-                pharmacistId: req.user.id, 
-                medicineName: item.medicineName 
-            });
+        // Atomic stock deduction + server-authoritative pricing
+        const decremented = [];
+        const normalizedMedicines = [];
+        let computedGrandTotal = 0;
 
-            if (inventoryItem) {
-                inventoryItem.quantity -= item.quantity;
-                if (inventoryItem.quantity < 0) inventoryItem.quantity = 0;
-                await inventoryItem.save();
+        try {
+            for (const item of medicines) {
+                const qty = Number(item.quantity);
+                if (!item.medicineName || isNaN(qty) || qty <= 0) {
+                    const err = new Error(`Invalid medicine quantity for ${item.medicineName || 'item'}`);
+                    err.statusCode = 400;
+                    throw err;
+                }
+
+                const existingInv = await Inventory.findOne({
+                    pharmacistId: req.user.id,
+                    medicineName: item.medicineName
+                });
+
+                let unitPrice = Number(item.pricePerUnit) || 0;
+
+                if (existingInv) {
+                    const updatedInv = await Inventory.findOneAndUpdate(
+                        { _id: existingInv._id, quantity: { $gte: qty } },
+                        { $inc: { quantity: -qty } },
+                        { returnDocument: 'after' }
+                    );
+                    if (!updatedInv) {
+                        const err = new Error(`Insufficient stock for ${item.medicineName}. Available: ${existingInv.quantity}`);
+                        err.statusCode = 409;
+                        throw err;
+                    }
+                    decremented.push({ id: existingInv._id, qty });
+                    unitPrice = existingInv.price; // Authoritative server inventory price
+                } else if (unitPrice < 0) {
+                    const err = new Error(`Invalid price for ${item.medicineName}`);
+                    err.statusCode = 400;
+                    throw err;
+                }
+
+                const lineTotal = Number((unitPrice * qty).toFixed(2));
+                computedGrandTotal += lineTotal;
+                normalizedMedicines.push({
+                    medicineName: item.medicineName,
+                    quantity: qty,
+                    pricePerUnit: unitPrice,
+                    total: lineTotal
+                });
             }
+        } catch (billingErr) {
+            // Rollback any prior atomic decrements if a later item failed
+            for (const dec of decremented) {
+                await Inventory.updateOne({ _id: dec.id }, { $inc: { quantity: dec.qty } });
+            }
+            return res.status(billingErr.statusCode || 400).json({ message: billingErr.message });
         }
+
+        computedGrandTotal = Number(computedGrandTotal.toFixed(2));
 
         const newBill = await Bill.create({
             pharmacistId: req.user.id,
             abhaId,
             patientName: patientName || 'Guest Patient',
             prescriptionId,
-            medicines,
-            grandTotal
+            medicines: normalizedMedicines,
+            grandTotal: computedGrandTotal
         });
 
         // Mark the prescription as fulfilled

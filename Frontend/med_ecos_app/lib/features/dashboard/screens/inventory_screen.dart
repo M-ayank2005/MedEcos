@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/models/inventory_model.dart';
 import '../../../core/services/api_service.dart';
@@ -16,6 +17,7 @@ class InventoryScreen extends StatefulWidget {
 
 class _InventoryScreenState extends State<InventoryScreen> {
   List<InventoryItem> _inventory = [];
+  Map<String, dynamic>? _alerts;
   bool _isLoading = true;
 
   @override
@@ -28,9 +30,22 @@ class _InventoryScreenState extends State<InventoryScreen> {
     setState(() => _isLoading = true);
     try {
       final items = await ApiService().getInventory();
+      Map<String, dynamic>? alerts;
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        final token = prefs.getString('jwt_token') ?? '';
+        final alertRes = await http.get(
+          Uri.parse('${AppConstants.apiBaseUrl}/api/v1/pharmacist/inventory/alerts'),
+          headers: {'Authorization': 'Bearer $token'},
+        );
+        if (alertRes.statusCode == 200) {
+          alerts = jsonDecode(alertRes.body) as Map<String, dynamic>;
+        }
+      } catch (_) {}
       if (mounted) {
         setState(() {
           _inventory = items;
+          _alerts = alerts;
           _isLoading = false;
         });
       }
@@ -100,7 +115,32 @@ class _InventoryScreenState extends State<InventoryScreen> {
         Expanded(
           child: _isLoading
               ? const Center(child: MedEcosLoader())
-              : _inventory.isEmpty
+              : Column(
+                  children: [
+                    if (_alerts != null &&
+                        (((_alerts!['lowStock'] as List?)?.isNotEmpty ?? false) ||
+                            ((_alerts!['expiringSoon'] as List?)?.isNotEmpty ?? false) ||
+                            ((_alerts!['expired'] as List?)?.isNotEmpty ?? false)))
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 6),
+                        child: Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.all(14),
+                          decoration: BoxDecoration(
+                            color: Colors.amber.shade50,
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: Colors.amber.shade300),
+                          ),
+                          child: Text(
+                            'Stock Alerts: ${(_alerts!['lowStock'] as List?)?.length ?? 0} low-stock • '
+                            '${(_alerts!['expiringSoon'] as List?)?.length ?? 0} expiring within 30 days • '
+                            '${(_alerts!['expired'] as List?)?.length ?? 0} expired',
+                            style: TextStyle(color: Colors.amber.shade900, fontWeight: FontWeight.w600),
+                          ),
+                        ),
+                      ),
+                    Expanded(
+                      child: _inventory.isEmpty
                   ? Center(
                       child: Column(
                         mainAxisAlignment: MainAxisAlignment.center,
@@ -165,6 +205,9 @@ class _InventoryScreenState extends State<InventoryScreen> {
                         );
                       },
                     ),
+                    ),
+                  ],
+                ),
         ),
       ],
     );

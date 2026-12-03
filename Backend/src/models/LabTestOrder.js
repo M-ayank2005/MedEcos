@@ -15,6 +15,10 @@ const labTestOrderSchema = new mongoose.Schema({
         ref: 'User',
         required: true
     },
+    doctorId: {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'User'
+    },
     testName: {
         type: String,
         required: true
@@ -38,6 +42,16 @@ const labTestOrderSchema = new mongoose.Schema({
     notes: {
         type: String
     },
+    resultSummary: {
+        type: String
+    },
+    structuredResults: [{
+        parameter: { type: String },
+        value: { type: String },
+        unit: { type: String },
+        referenceRange: { type: String },
+        flag: { type: String }
+    }],
     reportPdf: {
         type: String // Cloudinary secure URL for the PDF
     }

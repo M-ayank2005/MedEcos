@@ -4,6 +4,7 @@ const { protect, authorize } = require('../middleware/authMiddleware');
 const Prescription = require('../models/Prescription');
 const User = require('../models/User');
 const Appointment = require('../models/Appointment');
+const LabTestOrder = require('../models/LabTestOrder');
 const abhaController = require('../controllers/abhaController');
 const { resolvePatient, buildPatientRecordFilter } = require('../utils/patientResolver');
 const { findActiveGrant } = require('../services/consentService');
@@ -170,6 +171,83 @@ router.get('/prescriptions/:abhaId', protect, authorize('Doctor'), async (req, r
     } catch (error) {
         console.error(error);
         res.status(500).json({ message: 'Server error' });
+    }
+});
+
+// Get Patient Lab Orders & Completed Reports (Consent-enforced)
+router.get('/patients/:abhaId/lab-orders', protect, authorize('Doctor'), async (req, res) => {
+    try {
+        const patient = await resolvePatient(req.params.abhaId);
+        if (!patient) {
+            return res.status(404).json({ message: 'Patient not found' });
+        }
+
+        const activeGrant = await findActiveGrant({
+            patientId: patient._id,
+            granteeId: req.user._id,
+            requiredScope: 'LAB_REPORTS'
+        });
+        if (!activeGrant) {
+            return res.status(403).json({
+                consentRequired: true,
+                message: 'Active patient consent is required to view diagnostic lab reports.',
+                patient: { _id: patient._id, username: patient.username, abhaId: patient.abhaId }
+            });
+        }
+
+        const orders = await LabTestOrder.find({ patientId: patient._id })
+            .populate('pathologistId', 'username address')
+            .sort({ createdAt: -1 });
+
+        await logAuditEvent({
+            req,
+            patientId: patient._id,
+            actorId: req.user._id,
+            actorRole: 'Doctor',
+            actorName: req.user.username || 'Doctor',
+            action: 'LAB_REPORT_VIEWED',
+            resourceType: 'PatientProfile',
+            resourceId: patient._id,
+            consentGrantId: activeGrant._id,
+            metadata: { count: orders.length }
+        });
+
+        res.json(orders);
+    } catch (error) {
+        console.error(error);
+        res.status(500).json({ message: 'Server error' });
+    }
+});
+
+// Order a Lab Test directly to a preferred local Pathologist
+router.post('/lab-orders', protect, authorize('Doctor'), async (req, res) => {
+    try {
+        const { patientIdentifier, pathologistId, testName, prescriptionId, notes } = req.body;
+        if (!patientIdentifier || !pathologistId || !testName) {
+            return res.status(400).json({ message: 'patientIdentifier, pathologistId, and testName are required' });
+        }
+
+        const patient = await resolvePatient(patientIdentifier);
+        if (!patient) return res.status(404).json({ message: 'Patient not found' });
+
+        const lab = await User.findOne({ _id: pathologistId, role: 'Pathologist', isVerified: true });
+        if (!lab) return res.status(404).json({ message: 'Verified Pathologist lab not found' });
+
+        const order = await LabTestOrder.create({
+            patientId: patient._id,
+            patientName: patient.username || 'Patient',
+            pathologistId: lab._id,
+            doctorId: req.user._id,
+            testName: testName.trim(),
+            prescriptionId: prescriptionId || undefined,
+            notes: notes || '',
+            status: 'Pending'
+        });
+
+        res.status(201).json(order);
+    } catch (error) {
+        console.error(error);
+        res.status(500).json({ message: 'Server error creating lab order' });
     }
 });
 

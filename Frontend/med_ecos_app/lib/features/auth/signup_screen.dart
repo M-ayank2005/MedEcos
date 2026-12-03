@@ -612,7 +612,7 @@ class _SignupScreenState extends State<SignupScreen> {
                     ),
                   ),
                   const SizedBox(height: 16),
-                  if (_selectedRole == 'Doctor' || _selectedRole == 'Pathologist') ...[
+                  if (_selectedRole == 'Doctor' || _selectedRole == 'Pathologist' || _selectedRole == 'Pharmacist') ...[
                     Row(
                       children: [
                         Expanded(

@@ -47,6 +47,7 @@ import '../../../features/patient_lookup/screens/pathologist_lookup_screen.dart'
 import '../../../features/profile/screens/pathologist_profile_screen.dart' as pathologist_profile;
 import '../../../features/lab_tests/screens/lab_orders_screen.dart';
 import '../../../features/lab_tests/screens/lab_locations_map_screen.dart';
+import '../../../features/pharmacy/screens/pharmacists_map_screen.dart';
 import '../../../features/admin/screens/admin_verifications_screen.dart';
 import '../../../core/utils/constants.dart';
 
@@ -434,6 +435,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                     _buildFindDoctorsCard(),
                                     const SizedBox(height: 16),
                                     _buildFindLabsCard(),
+                                    const SizedBox(height: 16),
+                                    _buildFindPharmaciesCard(),
                                   ],
                                 ),
                               ),
@@ -486,6 +489,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
                           _buildFindDoctorsCard(),
                           const SizedBox(height: 14),
                           _buildFindLabsCard(),
+                          const SizedBox(height: 14),
+                          _buildFindPharmaciesCard(),
                           const SizedBox(height: 24),
                           _buildPreviousMedicinesAndLabTests(),
                         ],
@@ -689,6 +694,76 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   SizedBox(height: 3),
                   Text(
                     'Book lab tests at verified labs near you',
+                    style: TextStyle(color: Colors.white70, fontSize: 12),
+                  ),
+                ],
+              ),
+            ),
+            Container(
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                color: Colors.white.withOpacity(0.2),
+                shape: BoxShape.circle,
+              ),
+              child: const Icon(Icons.arrow_forward_ios_rounded,
+                  color: Colors.white, size: 16),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildFindPharmaciesCard() {
+    return GestureDetector(
+      onTap: () => Navigator.push(
+        context,
+        MaterialPageRoute(builder: (_) => const PharmacistsMapScreen()),
+      ),
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.all(18),
+        decoration: BoxDecoration(
+          gradient: const LinearGradient(
+            colors: [Color(0xFF7B1FA2), Color(0xFF4A148C)],
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+          ),
+          borderRadius: BorderRadius.circular(16),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.purple.withOpacity(0.3),
+              blurRadius: 12,
+              offset: const Offset(0, 4),
+            )
+          ],
+        ),
+        child: Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: Colors.white.withOpacity(0.2),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: const Icon(Icons.local_pharmacy, color: Colors.white, size: 28),
+            ),
+            const SizedBox(width: 14),
+            const Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Find Nearby Pharmacies',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 16,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  SizedBox(height: 3),
+                  Text(
+                    'Check local medicine stock & pharmacy locations',
                     style: TextStyle(color: Colors.white70, fontSize: 12),
                   ),
                 ],

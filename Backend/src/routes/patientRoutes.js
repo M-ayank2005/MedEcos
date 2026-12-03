@@ -326,7 +326,29 @@ router.get('/appointments', protect, authorize('Patient'), async (req, res) => {
     }
 });
 
-// Create new appointment
+// Get booked slots for a doctor on a given date (to avoid double-booking)
+router.get('/doctors/:doctorId/booked-slots', protect, authorize('Patient'), async (req, res) => {
+    try {
+        const { date } = req.query;
+        const start = date ? new Date(date) : new Date();
+        start.setHours(0, 0, 0, 0);
+        const end = new Date(start);
+        end.setDate(end.getDate() + 1);
+
+        const appts = await Appointment.find({
+            doctorId: req.params.doctorId,
+            date: { $gte: start, $lt: end },
+            status: { $in: ['Pending', 'Confirmed', 'RescheduleRequested'] }
+        }).select('date status');
+
+        res.json(appts);
+    } catch (error) {
+        console.error(error);
+        res.status(500).json({ message: 'Server error fetching booked slots' });
+    }
+});
+
+// Create new appointment (with slot conflict prevention)
 router.post('/appointments', protect, authorize('Patient'), async (req, res) => {
     try {
         const { doctorId, date, notes, consultationMode } = req.body;
@@ -334,12 +356,37 @@ router.post('/appointments', protect, authorize('Patient'), async (req, res) => 
 
         if (!doctorId || !date) return res.status(400).json({ message: 'doctorId and date are required' });
 
+        const requestedDate = new Date(date);
+        if (isNaN(requestedDate.getTime())) {
+            return res.status(400).json({ message: 'Invalid appointment date' });
+        }
+
+        const doctor = await User.findOne({ _id: doctorId, role: 'Doctor', isVerified: true });
+        if (!doctor) {
+            return res.status(404).json({ message: 'Verified doctor not found' });
+        }
+
+        const slotMs = ((doctor.operatingHours?.slotMinutes) || 15) * 60 * 1000;
+        const windowStart = new Date(requestedDate.getTime() - slotMs + 1000);
+        const windowEnd = new Date(requestedDate.getTime() + slotMs - 1000);
+
+        const conflict = await Appointment.findOne({
+            doctorId,
+            date: { $gte: windowStart, $lte: windowEnd },
+            status: { $in: ['Pending', 'Confirmed'] }
+        });
+        if (conflict) {
+            return res.status(409).json({
+                message: 'This time slot is already booked with the doctor. Please choose another time.'
+            });
+        }
+
         const appointment = await Appointment.create({
             doctorId,
             patientId: req.user._id,
             abhaId,
             patientName: req.user.username,
-            date,
+            date: requestedDate,
             notes,
             consultationMode: consultationMode || 'InPerson',
             status: 'Pending'
