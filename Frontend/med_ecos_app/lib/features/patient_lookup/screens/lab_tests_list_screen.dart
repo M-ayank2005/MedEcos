@@ -3,7 +3,7 @@ import '../../../../core/theme/app_colors.dart';
 import '../../../../core/services/api_service.dart';
 import '../../../../core/widgets/medecos_loader.dart';
 import '../../../../core/utils/constants.dart';
-import '../../../sharing/services/consent_share_service.dart';
+import '../../sharing/services/consent_share_service.dart';
 
 class LabTestsListScreen extends StatefulWidget {
   final String abhaId;

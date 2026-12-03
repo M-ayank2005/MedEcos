@@ -2,7 +2,6 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 import '../utils/constants.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import '../models/patient_model.dart';
 import '../models/prescription_model.dart';
 import '../models/inventory_model.dart';
@@ -373,7 +372,6 @@ class ApiService {
 
   Future<void> updatePrescriptionNotes(String id, String? doctorNotes, String? pharmacistNotes, String? status) async {
     final headers = await _getHeaders();
-    final baseUrl = await _baseUrl;
     final role = (await SharedPreferences.getInstance()).getString('user_role') ?? 'Patient';
     
     // Only Doctor or Pharmacist can update notes
