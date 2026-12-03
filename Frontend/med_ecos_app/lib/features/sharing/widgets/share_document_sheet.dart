@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:qr_flutter/qr_flutter.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../health_vault/models/document_model.dart';
 import '../services/consent_share_service.dart';
@@ -258,9 +259,15 @@ class _ShareDocumentSheetState extends State<ShareDocumentSheet> with SingleTick
       return Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          const Icon(Icons.verified_user, color: AppColors.success, size: 52),
-          const SizedBox(height: 12),
-          const Text('Protected Share Code Ready', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+          const Icon(Icons.verified_user, color: AppColors.success, size: 40),
+          const SizedBox(height: 8),
+          const Text('Protected Share Code Ready', style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
+          const SizedBox(height: 8),
+          QrImageView(
+            data: 'medecos://share?code=$code',
+            version: QrVersions.auto,
+            size: 120,
+          ),
           const SizedBox(height: 8),
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),

@@ -4,6 +4,7 @@ import 'package:med_ecos_patient/core/utils/constants.dart';
 import 'package:med_ecos_patient/features/health_vault/models/document_model.dart';
 import 'package:med_ecos_patient/features/health_vault/models/folder_model.dart';
 import 'package:med_ecos_patient/features/sharing/screens/protected_share_viewer_screen.dart';
+import 'package:med_ecos_patient/features/profile/widgets/patient_health_card_dialog.dart';
 
 void main() {
   group('AppConstants.formatDoctorName', () {
@@ -60,5 +61,26 @@ void main() {
     expect(find.text('Unlock Shared Medical Records'), findsOneWidget);
     expect(find.text('ABCD1234'), findsOneWidget);
     expect(find.text('Verify PIN & View Records'), findsOneWidget);
+  });
+
+  testWidgets('PatientHealthCardDialog displays blood group, allergies and QR card', (WidgetTester tester) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: PatientHealthCardDialog(
+            username: 'Aarav',
+            patientId: 'p123',
+            abhaId: '1111-2222-3333-4444',
+            bloodGroup: 'O+',
+            allergies: ['Penicillin'],
+          ),
+        ),
+      ),
+    );
+
+    expect(find.text('MedEcos Digital Health Card'), findsOneWidget);
+    expect(find.text('Aarav'), findsOneWidget);
+    expect(find.text('Blood: O+'), findsOneWidget);
+    expect(find.text('Allergies: Penicillin'), findsOneWidget);
   });
 }

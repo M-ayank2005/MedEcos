@@ -10,6 +10,7 @@ import 'package:geolocator/geolocator.dart';
 import '../../../core/utils/constants.dart';
 import '../../../core/services/api_service.dart';
 import '../../support/screens/contact_us_screen.dart';
+import '../widgets/patient_health_card_dialog.dart';
 import '../../../core/widgets/medecos_loader.dart';
 
 class ProfileScreen extends StatefulWidget {
@@ -23,9 +24,12 @@ class _ProfileScreenState extends State<ProfileScreen> {
   Map<String, dynamic>? _profile;
   bool _loading = true;
   final TextEditingController _abhaController = TextEditingController();
+  final TextEditingController _mobileController = TextEditingController();
+  final TextEditingController _allergiesController = TextEditingController();
   final TextEditingController _addressController = TextEditingController();
   final TextEditingController _latController = TextEditingController();
   final TextEditingController _lngController = TextEditingController();
+  String _bloodGroup = 'Unknown';
   bool _isLocating = false;
 
   String _morningTime = '08:00 AM';
@@ -52,6 +56,13 @@ class _ProfileScreenState extends State<ProfileScreen> {
           setState(() {
             _profile = jsonDecode(res.body);
             _abhaController.text = _profile?['abhaId'] ?? '';
+            _mobileController.text = _profile?['mobileNumber'] ?? '';
+            final rawAllergies = _profile?['allergies'];
+            if (rawAllergies is List) {
+              _allergiesController.text = rawAllergies.join(', ');
+            }
+            final bg = _profile?['bloodGroup']?.toString() ?? '';
+            if (bg.isNotEmpty) _bloodGroup = bg;
             _addressController.text = _profile?['address'] ?? '';
             if (_profile?['location'] != null) {
               _latController.text = _profile!['location']['lat']?.toString() ?? '';
@@ -84,6 +95,13 @@ class _ProfileScreenState extends State<ProfileScreen> {
         headers: {'Authorization': 'Bearer $token', 'Content-Type': 'application/json'},
         body: jsonEncode({
           'abhaId': _abhaController.text.trim(),
+          'mobileNumber': _mobileController.text.trim(),
+          'bloodGroup': _bloodGroup,
+          'allergies': _allergiesController.text
+              .split(',')
+              .map((s) => s.trim())
+              .where((s) => s.isNotEmpty)
+              .toList(),
           'address': _addressController.text,
           'location': {
             'lat': double.tryParse(_latController.text) ?? 0.0,
@@ -145,6 +163,68 @@ class _ProfileScreenState extends State<ProfileScreen> {
             Text(name, style: const TextStyle(fontSize: 24, fontWeight: FontWeight.bold)),
             const SizedBox(height: 8),
             Text('Age: ${p['age'] ?? 'N/A'} • Gender: ${p['gender'] ?? 'N/A'}', style: const TextStyle(fontSize: 16, color: AppColors.textSecondary)),
+            const SizedBox(height: 12),
+            OutlinedButton.icon(
+              onPressed: () {
+                showDialog(
+                  context: context,
+                  builder: (_) => PatientHealthCardDialog(
+                    username: name,
+                    patientId: p['_id']?.toString() ?? '',
+                    abhaId: _abhaController.text.trim(),
+                    bloodGroup: _bloodGroup,
+                    allergies: _allergiesController.text
+                        .split(',')
+                        .map((s) => s.trim())
+                        .where((s) => s.isNotEmpty)
+                        .toList(),
+                  ),
+                );
+              },
+              icon: const Icon(Icons.qr_code_2, color: AppColors.primary),
+              label: const Text('View My Health QR Card', style: TextStyle(color: AppColors.primary, fontWeight: FontWeight.bold)),
+            ),
+            const SizedBox(height: 24),
+            const Align(alignment: Alignment.centerLeft, child: Text('Emergency & Clinical Profile', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold))),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _mobileController,
+                    keyboardType: TextInputType.phone,
+                    decoration: InputDecoration(
+                      labelText: 'Mobile Number',
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: DropdownButtonFormField<String>(
+                    value: _bloodGroup,
+                    decoration: InputDecoration(
+                      labelText: 'Blood Group',
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                    ),
+                    items: ['Unknown', 'A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-']
+                        .map((bg) => DropdownMenuItem(value: bg, child: Text(bg)))
+                        .toList(),
+                    onChanged: (val) => setState(() => _bloodGroup = val ?? 'Unknown'),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _allergiesController,
+              decoration: InputDecoration(
+                labelText: 'Documented Allergies (comma-separated)',
+                hintText: 'e.g. Penicillin, Sulfa, Peanuts',
+                prefixIcon: const Icon(Icons.warning_amber_rounded, color: Colors.orange),
+                border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+              ),
+            ),
             const SizedBox(height: 24),
             const Align(alignment: Alignment.centerLeft, child: Text('ABDM / ABHA Linkage', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold))),
             const SizedBox(height: 12),
@@ -240,8 +320,18 @@ class _ProfileScreenState extends State<ProfileScreen> {
             const SizedBox(height: 16),
             ElevatedButton.icon(
               onPressed: () async {
-                ApiService().clearCache();
                 final prefs = await SharedPreferences.getInstance();
+                final refreshToken = prefs.getString('refresh_token');
+                if (refreshToken != null && refreshToken.isNotEmpty) {
+                  try {
+                    await http.post(
+                      Uri.parse('${AppConstants.apiBaseUrl}/api/auth/logout'),
+                      headers: {'Content-Type': 'application/json'},
+                      body: jsonEncode({'refreshToken': refreshToken}),
+                    );
+                  } catch (_) {}
+                }
+                ApiService().clearCache();
                 await prefs.clear();
                 if (context.mounted) {
                   Navigator.of(context).pushAndRemoveUntil(

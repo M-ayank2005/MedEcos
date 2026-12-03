@@ -4,6 +4,7 @@ import 'package:flutter_markdown/flutter_markdown.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/services/gemini_service.dart';
 import '../../../core/utils/constants.dart';
+import '../../doctors/screens/doctors_map_screen.dart';
 
 class ChatbotWidget extends StatefulWidget {
   final String userRole;
@@ -434,35 +435,61 @@ Start or end responses warmly with blessings like 'Hare Krishna 🙏' or uplifti
           Wrap(
             spacing: 8,
             runSpacing: 6,
-            children: _suggestions.map((s) {
-              return GestureDetector(
-                onTap: () => _sendMessage(s),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      colors: [
-                        AppColors.primary.withOpacity(0.08),
-                        AppColors.primary.withOpacity(0.13),
-                      ],
+            children: [
+              ..._suggestions.map((s) {
+                return GestureDetector(
+                  onTap: () => _sendMessage(s),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        colors: [
+                          AppColors.primary.withOpacity(0.08),
+                          AppColors.primary.withOpacity(0.13),
+                        ],
+                      ),
+                      border: Border.all(
+                        color: AppColors.primary.withOpacity(0.3),
+                        width: 1,
+                      ),
+                      borderRadius: BorderRadius.circular(20),
                     ),
-                    border: Border.all(
-                      color: AppColors.primary.withOpacity(0.3),
-                      width: 1,
+                    child: Text(
+                      s,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: AppColors.primaryDark,
+                        fontWeight: FontWeight.w500,
+                      ),
                     ),
-                    borderRadius: BorderRadius.circular(20),
                   ),
-                  child: Text(
-                    s,
-                    style: const TextStyle(
-                      fontSize: 12,
-                      color: AppColors.primaryDark,
-                      fontWeight: FontWeight.w500,
+                );
+              }),
+              if (widget.userRole == 'Patient')
+                GestureDetector(
+                  onTap: () {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(builder: (_) => const DoctorsMapScreen()),
+                    );
+                  },
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                    decoration: BoxDecoration(
+                      color: AppColors.primary,
+                      borderRadius: BorderRadius.circular(20),
+                    ),
+                    child: const Text(
+                      '🩺 Find Verified Doctor',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: Colors.white,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
                   ),
                 ),
-              );
-            }).toList(),
+            ],
           ),
         ],
       ),

@@ -4,6 +4,7 @@ const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const crypto = require('crypto');
 const User = require('../models/User');
+const RefreshToken = require('../models/RefreshToken');
 const abdmService = require('../services/abdmService');
 const Otp = require('../models/Otp');
 const emailService = require('../utils/emailService');
@@ -170,13 +171,15 @@ router.post('/register', medicalUpload.any(), async (req, res) => {
                 });
             }
 
+            const session = await issueSessionTokens(user, req);
             res.status(201).json({
                 _id: user.id,
                 username: user.username,
                 email: user.email,
                 role: user.role,
                 isVerified: true,
-                token: generateToken(user._id, user.role),
+                token: session.token,
+                refreshToken: session.refreshToken,
             });
         } else {
             res.status(400).json({ message: 'Invalid user data' });
@@ -214,13 +217,15 @@ router.post('/login', async (req, res) => {
                 });
             }
 
+            const session = await issueSessionTokens(user, req);
             res.json({
                 _id: user.id,
                 username: user.username,
                 email: user.email,
                 role: user.role,
                 isVerified: user.isVerified ?? true,
-                token: generateToken(user._id, user.role),
+                token: session.token,
+                refreshToken: session.refreshToken,
             });
         } else {
             res.status(401).json({ message: 'Invalid credentials' });
@@ -380,12 +385,14 @@ router.post('/abha/verify-otp', async (req, res) => {
             await Otp.deleteOne({ _id: otpDoc._id });
         }
 
+        const session = await issueSessionTokens(user, req);
         res.json({
             _id: user.id,
             abhaId: user.abhaId,
             username: user.username,
             role: user.role,
-            token: generateToken(user._id, user.role),
+            token: session.token,
+            refreshToken: session.refreshToken,
             abdmAccessToken: "mock-local-abdm-access-token" // Optionally return a mock token
         });
 
@@ -513,6 +520,7 @@ router.post('/email/verify-otp', async (req, res) => {
                     }
                 });
             }
+            const session = await issueSessionTokens(user, req);
             return res.json({
                 verified: true,
                 isNewUser: false,
@@ -521,7 +529,8 @@ router.post('/email/verify-otp', async (req, res) => {
                 email: user.email,
                 role: user.role,
                 isVerified: user.isVerified ?? true,
-                token: generateToken(user._id, user.role),
+                token: session.token,
+                refreshToken: session.refreshToken,
                 message: 'Email verified & logged in successfully'
             });
         }
@@ -577,12 +586,80 @@ router.post('/reset-password', async (req, res) => {
     }
 });
 
-// Generate JWT
+// Generate JWT & Rotatable Refresh Token
 const generateToken = (id, role) => {
     return jwt.sign({ id, role }, process.env.JWT_SECRET, {
-        expiresIn: '30d',
+        expiresIn: process.env.JWT_ACCESS_EXPIRES_IN || '1d',
     });
 };
+
+const hashRefreshToken = (raw) => crypto.createHash('sha256').update(raw).digest('hex');
+
+const issueSessionTokens = async (user, req) => {
+    const token = generateToken(user._id, user.role);
+    const rawRefresh = crypto.randomBytes(32).toString('base64url');
+    await RefreshToken.create({
+        userId: user._id,
+        tokenHash: hashRefreshToken(rawRefresh),
+        expiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
+        userAgent: req?.headers?.['user-agent'] || ''
+    });
+    return { token, refreshToken: rawRefresh };
+};
+
+// Rotate Refresh Token -> issue fresh access JWT + rotated refresh token
+router.post('/refresh', async (req, res) => {
+    try {
+        const { refreshToken } = req.body;
+        if (!refreshToken) {
+            return res.status(400).json({ message: 'refreshToken is required' });
+        }
+
+        const existing = await RefreshToken.findOne({ tokenHash: hashRefreshToken(refreshToken) });
+        if (!existing || existing.revokedAt || existing.expiresAt <= new Date()) {
+            return res.status(401).json({ message: 'Invalid or expired refresh token' });
+        }
+
+        const user = await User.findById(existing.userId);
+        if (!user) {
+            return res.status(401).json({ message: 'User not found' });
+        }
+
+        if (['Doctor', 'Pharmacist', 'Pathologist'].includes(user.role) && !user.isVerified) {
+            return res.status(403).json({ message: 'Account verification pending or revoked' });
+        }
+
+        existing.revokedAt = new Date();
+        await existing.save();
+
+        const session = await issueSessionTokens(user, req);
+        return res.json({
+            token: session.token,
+            refreshToken: session.refreshToken,
+            role: user.role,
+            _id: user._id
+        });
+    } catch (error) {
+        console.error('Error refreshing token:', error);
+        return res.status(500).json({ message: 'Server error refreshing token' });
+    }
+});
+
+// Logout -> revoke refresh token
+router.post('/logout', async (req, res) => {
+    try {
+        const { refreshToken } = req.body;
+        if (refreshToken) {
+            await RefreshToken.updateOne(
+                { tokenHash: hashRefreshToken(refreshToken), revokedAt: { $exists: false } },
+                { $set: { revokedAt: new Date() } }
+            );
+        }
+        return res.json({ message: 'Logged out successfully' });
+    } catch (error) {
+        return res.status(500).json({ message: 'Server error logging out' });
+    }
+});
 
 // Get current user profile
 router.get('/me', protect, async (req, res) => {
@@ -612,6 +689,9 @@ router.put('/profile', protect, async (req, res) => {
         if (req.body.location !== undefined) user.location = req.body.location;
         if (req.body.age !== undefined) user.age = req.body.age;
         if (req.body.gender !== undefined) user.gender = req.body.gender;
+        if (req.body.mobileNumber !== undefined) user.mobileNumber = req.body.mobileNumber;
+        if (req.body.bloodGroup !== undefined) user.bloodGroup = req.body.bloodGroup;
+        if (Array.isArray(req.body.allergies)) user.allergies = req.body.allergies;
         if (req.body.routine !== undefined) user.routine = req.body.routine;
         if (req.body.customMedicines !== undefined) user.customMedicines = req.body.customMedicines;
         if (req.body.deletedReminders !== undefined) user.deletedReminders = req.body.deletedReminders;

@@ -248,6 +248,9 @@ class _LoginScreenState extends State<LoginScreen>
   Future<void> _saveAndNavigate(Map<String, dynamic> data, {required String role}) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString('jwt_token', data['token'] ?? '');
+    if (data['refreshToken'] != null) {
+      await prefs.setString('refresh_token', data['refreshToken'].toString());
+    }
     await prefs.setString('user_id', data['_id'] ?? '');
     await prefs.setString('user_role', data['role'] ?? role);
     await prefs.setString('username', data['username'] ?? 'User');

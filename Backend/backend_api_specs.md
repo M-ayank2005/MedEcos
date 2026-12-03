@@ -199,6 +199,11 @@
 - `POST /api/share/:codeOrToken/unlock` *(Public, 5-strike lockout)* — Verifies PIN and issues short-lived `viewToken`.
 - `GET /api/share/:codeOrToken/items/:itemType/:itemId` *(Bearer `viewToken`)*
 
+### Auth Session Lifecycle
+- `POST /api/auth/refresh` — Rotates a valid `refreshToken` and returns a new `{ token, refreshToken }`.
+- `POST /api/auth/logout` — Revokes the submitted `refreshToken`.
+- `POST /api/auth/reset-password` — Resets password using a verified email OTP (`{ email, transactionId, otp, newPassword }`).
+
 ### Locality Facilities, Closed-Loop Labs, Atomic Billing & AI Proxy
 - `GET /api/public/facilities?role=Doctor|Pathologist|Pharmacist&lat=...&lng=...&medicine=...`
 - `GET /api/v1/doctor/patients/:abhaId/lab-orders` *(Consent-enforced)*
