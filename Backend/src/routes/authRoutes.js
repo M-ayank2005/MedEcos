@@ -3,7 +3,6 @@ const router = express.Router();
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const crypto = require('crypto');
-const multer = require('multer');
 const User = require('../models/User');
 const abdmService = require('../services/abdmService');
 const Otp = require('../models/Otp');
@@ -11,11 +10,15 @@ const emailService = require('../utils/emailService');
 const { protect } = require('../middleware/authMiddleware');
 const { uploadToCloudinary } = require('../utils/cloudinary');
 const { verifyDocumentWithAI } = require('../utils/aiDocumentVerifier');
+const { medicalUpload } = require('../utils/uploadHelper');
 
-const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 15 * 1024 * 1024 } });
+const escapeRegex = (str) => str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const isTestBypassEnabled = () => process.env.NODE_ENV !== 'production' && process.env.ALLOW_TEST_BYPASS === 'true';
+const checkBypassOtp = (e) => isTestBypassEnabled() && e && (e.trim().toLowerCase() === 'test@test.com' || e.trim().toLowerCase().endsWith('@test.com') || e.trim().toLowerCase().endsWith('@nootp.com') || e.trim().toLowerCase().includes('+nootp@') || e.trim().toLowerCase().includes('+both@'));
+const checkBypassDoc = (e) => isTestBypassEnabled() && e && (e.trim().toLowerCase() === 'test@test.com' || e.trim().toLowerCase().endsWith('@test.com') || e.trim().toLowerCase().endsWith('@nodoc.com') || e.trim().toLowerCase().includes('+nodoc@') || e.trim().toLowerCase().includes('+both@'));
 
 // Register
-router.post('/register', upload.any(), async (req, res) => {
+router.post('/register', medicalUpload.any(), async (req, res) => {
     try {
         let { username, email, password, role, abhaId, location, address, speciality, age, gender } = req.body;
 
@@ -24,8 +27,10 @@ router.post('/register', upload.any(), async (req, res) => {
             return res.status(400).json({ message: 'Please enter all fields' });
         }
 
-        // Validate Role
-        const validRoles = ['Doctor', 'Patient', 'Pharmacist', 'Pathologist', 'Admin'];
+        email = email.trim().toLowerCase();
+
+        // Validate Role (Admin accounts cannot be self-registered publicly)
+        const validRoles = ['Doctor', 'Patient', 'Pharmacist', 'Pathologist'];
         if (!validRoles.includes(role)) {
             return res.status(400).json({ message: 'Invalid role' });
         }
@@ -41,13 +46,10 @@ router.post('/register', upload.any(), async (req, res) => {
 
         // Validate location for Doctor and Pathologist role
         if (role === 'Doctor' || role === 'Pathologist') {
-            if (!location || !location.lat || !location.lng) {
+            if (!location || location.lat === undefined || location.lng === undefined) {
                 return res.status(400).json({ message: 'Location (lat/lng) is mandatory for Doctors and Pathologists' });
             }
         }
-
-        const checkBypassOtp = (e) => e && (e.trim().toLowerCase() === 'test@test.com' || e.trim().toLowerCase().endsWith('@test.com') || e.trim().toLowerCase().endsWith('@nootp.com') || e.trim().toLowerCase().includes('+nootp@') || e.trim().toLowerCase().includes('+both@'));
-        const checkBypassDoc = (e) => e && (e.trim().toLowerCase() === 'test@test.com' || e.trim().toLowerCase().endsWith('@test.com') || e.trim().toLowerCase().endsWith('@nodoc.com') || e.trim().toLowerCase().includes('+nodoc@') || e.trim().toLowerCase().includes('+both@'));
 
         // Enforce verification document upload for Doctor, Pharmacist, Pathologist
         const requiresVerification = ['Doctor', 'Pharmacist', 'Pathologist'].includes(role);
@@ -61,14 +63,14 @@ router.post('/register', upload.any(), async (req, res) => {
         }
 
         // Check for existing user
-        const userExists = await User.findOne({ email });
+        const userExists = await User.findOne({ email: new RegExp(`^${escapeRegex(email)}$`, 'i') });
         if (userExists) {
             return res.status(400).json({ message: 'User already exists' });
         }
 
         // Enforce email verification before signup
-        const verifiedOtp = await Otp.findOne({ email, verified: true });
-        if (!verifiedOtp && role !== 'Admin' && !bypassOtp) {
+        const verifiedOtp = await Otp.findOne({ email: new RegExp(`^${escapeRegex(email)}$`, 'i'), verified: true });
+        if (!verifiedOtp && !bypassOtp) {
             return res.status(400).json({ message: 'Email verification required. Please verify your email via OTP before signing up.' });
         }
         
@@ -144,8 +146,8 @@ router.post('/register', upload.any(), async (req, res) => {
             abhaId: role === 'Patient' ? abhaId : undefined,
             publicKey, // Will be undefined if not Doctor
             privateKey, // Will be undefined if not Doctor
-            location: (role === 'Doctor' || role === 'Pathologist') ? location : undefined,
-            address: (role === 'Doctor' || role === 'Pathologist') ? address : undefined,
+            location: (['Doctor', 'Pathologist', 'Pharmacist'].includes(role) && location) ? location : undefined,
+            address: ['Doctor', 'Pathologist', 'Pharmacist'].includes(role) ? address : undefined,
             speciality: role === 'Doctor' ? speciality : undefined,
             age: (role === 'Patient' && age) ? age : undefined,
             gender: (role === 'Patient' && gender) ? gender : undefined,
@@ -189,13 +191,15 @@ router.post('/register', upload.any(), async (req, res) => {
 router.post('/login', async (req, res) => {
     try {
         let { email, password } = req.body;
-        if (email) email = email.trim().toLowerCase();
+        if (!email || !password) {
+            return res.status(400).json({ message: 'Email and password are required' });
+        }
+        email = email.trim().toLowerCase();
 
-        // Check for user email (case-insensitive lookup)
-        const user = await User.findOne({ email: new RegExp(`^${email}$`, 'i') });
+        // Check for user email (safe case-insensitive lookup)
+        const user = await User.findOne({ email: new RegExp(`^${escapeRegex(email)}$`, 'i') });
 
-        if (user && (await bcrypt.compare(password, user.password))) {
-            const checkBypassDoc = (e) => e && (e.trim().toLowerCase() === 'test@test.com' || e.trim().toLowerCase().endsWith('@test.com') || e.trim().toLowerCase().endsWith('@nodoc.com') || e.trim().toLowerCase().includes('+nodoc@') || e.trim().toLowerCase().includes('+both@'));
+        if (user && user.password && (await bcrypt.compare(password, user.password))) {
             // Check if professional account requires Admin verification
             if (!user.isVerified && ['Doctor', 'Pharmacist', 'Pathologist'].includes(user.role) && !checkBypassDoc(user.email)) {
                 return res.status(403).json({
@@ -341,8 +345,8 @@ router.post('/abha/verify-otp', async (req, res) => {
         // Local MongoDB OTP verification flow
         // For compatibility with verify_abha.js or tests that might pass a hardcoded txn ID (like 'txn-mock')
         let otpDoc = null;
-        if (transactionId === 'txn-mock') {
-            // Special test case compatibility: accept '123456' OTP directly
+        if (isTestBypassEnabled() && transactionId === 'txn-mock') {
+            // Special test case compatibility: accept '123456' OTP only when test bypass is explicitly enabled
             if (otp !== '123456') {
                 return res.status(400).json({ message: 'Invalid OTP' });
             }
@@ -391,20 +395,20 @@ router.post('/abha/verify-otp', async (req, res) => {
     }
 });
 
-// Generate OTP for Email via Gmail SMTP
+// Generate OTP for Email via Gmail SMTP / Brevo
 router.post('/email/generate-otp', async (req, res) => {
     try {
-        const { email, purpose } = req.body;
+        let { email, purpose } = req.body;
         if (!email) {
             return res.status(400).json({ message: 'Email address is required' });
         }
+        email = email.trim().toLowerCase();
 
-        const emailRegex = RegExp(/^[\w-\.]+@([\w-]+\.)+[\w-]{2,4}$/);
+        const emailRegex = /^[\w-.]+@([\w-]+\.)+[\w-]{2,10}$/;
         if (!emailRegex.test(email)) {
             return res.status(400).json({ message: 'Invalid email address format' });
         }
 
-        const checkBypassOtp = (e) => e && (e.trim().toLowerCase() === 'test@test.com' || e.trim().toLowerCase().endsWith('@test.com') || e.trim().toLowerCase().endsWith('@nootp.com') || e.trim().toLowerCase().includes('+nootp@') || e.trim().toLowerCase().includes('+both@'));
         if (checkBypassOtp(email)) {
             const transactionId = "txn-mock-bypass-" + email;
             await Otp.deleteMany({ email });
@@ -434,22 +438,26 @@ router.post('/email/generate-otp', async (req, res) => {
             otp
         });
 
-        // Attempt sending HTML email via Gmail SMTP (Port 587/465 fallback)
         let sentViaSmtp = true;
         try {
             await emailService.sendOtpEmail(email, otp, purpose || 'Verification');
         } catch (mailError) {
-            console.warn('Notice: SMTP delivery blocked or timed out by cloud environment firewall:', mailError.message);
+            console.warn('Notice: Email delivery failed:', mailError.message);
             sentViaSmtp = false;
+        }
+
+        if (!sentViaSmtp && process.env.NODE_ENV === 'production') {
+            return res.status(503).json({
+                message: 'Email OTP delivery service is currently unavailable. Please try again later.'
+            });
         }
 
         res.json({
             transactionId,
-            message: sentViaSmtp 
-                ? 'OTP sent to your Gmail address successfully' 
-                : 'OTP generated successfully (Cloud SMTP fallback mode)',
-            // If cloud firewall blocks SMTP, provide fallback OTP in console/response so app testing remains unblocked
-            devOtp: !sentViaSmtp ? otp : undefined
+            message: sentViaSmtp
+                ? 'OTP sent to your email address successfully'
+                : 'OTP generated (Dev mode fallback)',
+            devOtp: !sentViaSmtp && isTestBypassEnabled() ? otp : undefined
         });
     } catch (error) {
         console.error('Error in generate-otp:', error);
@@ -460,17 +468,17 @@ router.post('/email/generate-otp', async (req, res) => {
 // Verify OTP for Email & Login/Register check
 router.post('/email/verify-otp', async (req, res) => {
     try {
-        const { transactionId, otp, email } = req.body;
+        let { transactionId, otp, email } = req.body;
 
         if (!transactionId || !otp || !email) {
             return res.status(400).json({ message: 'Email, transactionId, and OTP are required' });
         }
+        email = email.trim().toLowerCase();
 
-        const checkBypassOtp = (e) => e && (e.trim().toLowerCase() === 'test@test.com' || e.trim().toLowerCase().endsWith('@test.com') || e.trim().toLowerCase().endsWith('@nootp.com') || e.trim().toLowerCase().includes('+nootp@') || e.trim().toLowerCase().includes('+both@'));
         const isBypass = checkBypassOtp(email);
 
         let otpDoc = null;
-        if (transactionId === 'txn-mock' || isBypass || (transactionId && transactionId.startsWith('txn-mock-bypass-'))) {
+        if (isTestBypassEnabled() && (transactionId === 'txn-mock' || isBypass || transactionId.startsWith('txn-mock-bypass-'))) {
             if (!isBypass && otp !== '123456') {
                 return res.status(400).json({ message: 'Invalid verification code' });
             }
@@ -489,11 +497,21 @@ router.post('/email/verify-otp', async (req, res) => {
         }
 
         // Check if user exists with this email
-        const user = await User.findOne({ email });
+        const user = await User.findOne({ email: new RegExp(`^${escapeRegex(email)}$`, 'i') });
 
         if (user) {
             if (otpDoc) {
                 await Otp.deleteOne({ _id: otpDoc._id });
+            }
+            if (!user.isVerified && ['Doctor', 'Pharmacist', 'Pathologist'].includes(user.role) && !checkBypassDoc(user.email)) {
+                return res.status(403).json({
+                    message: 'Account verification pending. Human Admin verification is required before login.',
+                    verificationStatus: {
+                        isVerified: false,
+                        aiStatus: user.aiVerification?.status,
+                        humanStatus: user.humanVerification?.status
+                    }
+                });
             }
             return res.json({
                 verified: true,
@@ -502,6 +520,7 @@ router.post('/email/verify-otp', async (req, res) => {
                 username: user.username,
                 email: user.email,
                 role: user.role,
+                isVerified: user.isVerified ?? true,
                 token: generateToken(user._id, user.role),
                 message: 'Email verified & logged in successfully'
             });
@@ -521,6 +540,40 @@ router.post('/email/verify-otp', async (req, res) => {
     } catch (error) {
         console.error('Error verifying Email OTP:', error);
         res.status(500).json({ message: error.message || 'Server error verifying OTP' });
+    }
+});
+
+// Reset password using verified Email OTP
+router.post('/reset-password', async (req, res) => {
+    try {
+        let { email, transactionId, otp, newPassword } = req.body;
+        if (!email || !transactionId || !otp || !newPassword) {
+            return res.status(400).json({ message: 'email, transactionId, otp, and newPassword are required' });
+        }
+        if (newPassword.length < 6) {
+            return res.status(400).json({ message: 'Password must be at least 6 characters' });
+        }
+        email = email.trim().toLowerCase();
+
+        const otpDoc = await Otp.findOne({ transactionId, email });
+        if (!otpDoc || otpDoc.otp !== otp) {
+            return res.status(400).json({ message: 'Invalid verification code or code expired' });
+        }
+
+        const user = await User.findOne({ email: new RegExp(`^${escapeRegex(email)}$`, 'i') });
+        if (!user) {
+            return res.status(404).json({ message: 'No account found with this email' });
+        }
+
+        const salt = await bcrypt.genSalt(10);
+        user.password = await bcrypt.hash(newPassword, salt);
+        await user.save();
+        await Otp.deleteOne({ _id: otpDoc._id });
+
+        return res.json({ message: 'Password updated successfully' });
+    } catch (error) {
+        console.error('Error resetting password:', error);
+        return res.status(500).json({ message: 'Server error resetting password' });
     }
 });
 

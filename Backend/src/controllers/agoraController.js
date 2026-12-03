@@ -1,11 +1,36 @@
+const mongoose = require('mongoose');
 const { RtcTokenBuilder, RtcRole } = require('agora-token');
+const Appointment = require('../models/Appointment');
 
-exports.generateToken = (req, res) => {
+exports.generateToken = async (req, res) => {
     try {
         const { channelName, uid } = req.query;
 
         if (!channelName) {
             return res.status(400).json({ error: 'channelName is required' });
+        }
+
+        // Verify caller is a participant of the confirmed appointment matching channelName
+        if (!mongoose.Types.ObjectId.isValid(channelName)) {
+            return res.status(400).json({ error: 'Invalid consultation channel ID' });
+        }
+
+        const appointment = await Appointment.findById(channelName);
+        if (!appointment) {
+            return res.status(404).json({ error: 'Consultation appointment not found' });
+        }
+
+        if (appointment.status !== 'Confirmed') {
+            return res.status(403).json({ error: 'Video consultation is only allowed for confirmed appointments' });
+        }
+
+        const userIdStr = req.user._id.toString();
+        const isDoctor = appointment.doctorId && appointment.doctorId.toString() === userIdStr;
+        const isPatientById = appointment.patientId && appointment.patientId.toString() === userIdStr;
+        const isPatientByAbha = req.user.abhaId && appointment.abhaId && appointment.abhaId === req.user.abhaId;
+
+        if (!isDoctor && !isPatientById && !isPatientByAbha) {
+            return res.status(403).json({ error: 'Not authorized to join this consultation channel' });
         }
 
         const appId = process.env.AGORA_APP_ID;
@@ -15,22 +40,16 @@ exports.generateToken = (req, res) => {
             return res.status(500).json({ error: 'Agora keys not configured on server' });
         }
 
-        // Get uid
         let uidInt = 0;
         if (uid) {
-            uidInt = parseInt(uid, 10);
+            uidInt = parseInt(uid, 10) || 0;
         }
 
-        // Role
-        // role 1 = Publisher, 2 = Subscriber. We'll use Publisher for both doctor and patient
         const role = RtcRole.PUBLISHER;
-
-        // Set privilege expire time (e.g. 1 hour)
         const expirationTimeInSeconds = 3600;
         const currentTimestamp = Math.floor(Date.now() / 1000);
         const privilegeExpiredTs = currentTimestamp + expirationTimeInSeconds;
 
-        // Build token
         const token = RtcTokenBuilder.buildTokenWithUid(
             appId,
             appCertificate,
@@ -44,6 +63,6 @@ exports.generateToken = (req, res) => {
         return res.json({ token, channelName, uid: uidInt });
     } catch (error) {
         console.error('Error generating Agora token:', error);
-        res.status(500).json({ error: 'Failed to generate token' });
+        return res.status(500).json({ error: 'Failed to generate token' });
     }
 };

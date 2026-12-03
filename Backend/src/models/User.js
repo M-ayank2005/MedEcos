@@ -100,11 +100,37 @@ const userSchema = new mongoose.Schema({
         context: { type: String },
         instruction: { type: String },
         durationDays: { type: Number, default: 0 },
-        startDate: { type: Date, default: Date.now }
+        startDate: { type: Date, default: Date.now },
+        frequencyType: { type: String, enum: ['DAILY', 'SPECIFIC_DAYS', 'AS_NEEDED'], default: 'DAILY' },
+        selectedDays: [{ type: Number }],
+        conditionTag: { type: String, default: '' }
     }],
     deletedReminders: [{
         type: String
     }],
+    mobileNumber: {
+        type: String,
+        trim: true,
+    },
+    bloodGroup: {
+        type: String,
+        enum: ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-', 'Unknown', ''],
+        default: '',
+    },
+    allergies: [{
+        type: String,
+        trim: true,
+    }],
+    operatingHours: {
+        open: { type: String, default: '09:00' },
+        close: { type: String, default: '18:00' },
+        slotMinutes: { type: Number, default: 15 },
+        workingDays: { type: [Number], default: [1, 2, 3, 4, 5, 6] }
+    },
+    isAvailable: {
+        type: Boolean,
+        default: true,
+    },
 
     // Doctor Specific Fields
     speciality: {

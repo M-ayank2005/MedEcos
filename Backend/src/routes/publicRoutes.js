@@ -5,7 +5,7 @@ const Prescription = require('../models/Prescription');
 const User = require('../models/User');
 const Medicine = require('../models/Medicine');
 
-// Verify Prescription Signature
+// Verify Prescription Signature (non-PHI cryptographic authenticity check)
 router.get('/verify-prescription/:id', async (req, res) => {
     try {
         const prescription = await Prescription.findById(req.params.id);
@@ -18,7 +18,6 @@ router.get('/verify-prescription/:id', async (req, res) => {
             return res.status(400).json({ message: 'Prescription does not have a digital signature' });
         }
 
-        // Fetch the doctor who signed it to get their public key
         const doctor = await User.findById(prescription.doctorId);
 
         if (!doctor || !doctor.publicKey) {
@@ -28,10 +27,8 @@ router.get('/verify-prescription/:id', async (req, res) => {
         if (!prescription.signaturePayload) {
             return res.status(400).json({ message: 'Prescription does not have a signature payload to verify against.' });
         }
-        
-        const payload = prescription.signaturePayload;
 
-        // Verify the signature
+        const payload = prescription.signaturePayload;
         const verify = crypto.createVerify('SHA256');
         verify.update(payload);
         verify.end();
@@ -40,13 +37,11 @@ router.get('/verify-prescription/:id', async (req, res) => {
 
         res.json({
             prescriptionId: prescription._id,
-            isAuthentic: isAuthentic,
+            isAuthentic,
             signedBy: doctor.username || 'Unknown Doctor',
             date: prescription.date
         });
-
     } catch (error) {
-        console.error(error);
         if (error.kind === 'ObjectId') {
             return res.status(404).json({ message: 'Invalid Prescription ID format' });
         }
@@ -54,41 +49,13 @@ router.get('/verify-prescription/:id', async (req, res) => {
     }
 });
 
-// Get all prescriptions for a patient by ABHA ID (Public/Pharmacist/Lab view)
-router.get('/prescriptions/patient/:abhaId', async (req, res) => {
-    try {
-        const prescriptions = await Prescription.find({ abhaId: req.params.abhaId }).sort({ date: -1 });
-        res.json(prescriptions);
-    } catch (error) {
-        console.error(error);
-        res.status(500).json({ message: 'Server error' });
-    }
-});
-
-// Get a single prescription by ID
-router.get('/prescriptions/:id', async (req, res) => {
-    try {
-        const prescription = await Prescription.findById(req.params.id);
-        if (!prescription) {
-            return res.status(404).json({ message: 'Prescription not found' });
-        }
-        res.json(prescription);
-    } catch (error) {
-        console.error(error);
-        if (error.kind === 'ObjectId') {
-            return res.status(404).json({ message: 'Invalid/not found Prescription ID format' });
-        }
-        res.status(500).json({ message: 'Server error' });
-    }
-});
-
-// Get all verified doctors
+// Get all verified doctors (public non-sensitive directory projection)
 router.get('/doctors', async (req, res) => {
     try {
-        const doctors = await User.find({ role: 'Doctor' }).select('-password -privateKey -aadhaarNumber');
+        const doctors = await User.find({ role: 'Doctor', isVerified: true })
+            .select('_id username speciality experienceYears consultationFee rating reviewCount hospital imageInitials address location isAvailable isVerified operatingHours');
         res.json(doctors);
     } catch (error) {
-        console.error(error);
         res.status(500).json({ message: 'Server error' });
     }
 });
@@ -99,7 +66,6 @@ router.get('/medicines', async (req, res) => {
         const medicines = await Medicine.find().sort({ name: 1 });
         res.json(medicines);
     } catch (error) {
-        console.error(error);
         res.status(500).json({ message: 'Server error' });
     }
 });

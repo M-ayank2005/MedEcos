@@ -6,32 +6,26 @@ const MedicineHistory = require('../models/MedicineHistory');
 const Appointment = require('../models/Appointment');
 const User = require('../models/User');
 const LabTestOrder = require('../models/LabTestOrder');
-const multer = require('multer');
 const { uploadToCloudinary } = require('../utils/cloudinary');
 const { extractPrescriptionWithAI } = require('../utils/aiPrescriptionExtractor');
-
-const upload = multer({ storage: multer.memoryStorage() });
+const { medicalUpload } = require('../utils/uploadHelper');
+const { buildPatientRecordFilter } = require('../utils/patientResolver');
 
 // Get My Medical History (Prescriptions)
 router.get('/prescriptions', protect, authorize('Patient'), async (req, res) => {
     try {
-        const abhaId = req.user.abhaId;
-        if (!abhaId) {
-            return res.status(400).json({ message: 'User does not have an ABHA ID linked' });
-        }
+        const filter = buildPatientRecordFilter(req.user);
+        const prescriptions = await Prescription.find(filter).sort({ date: -1 });
 
-        const prescriptions = await Prescription.find({ abhaId }).sort({ date: -1 });
-
-        // Transform to MedicalHistory format if needed, or just return list
         const medicalHistory = {
-            abhaId: abhaId,
+            abhaId: req.user.abhaId || req.user._id.toString(),
             records: prescriptions.map(p => ({
                 prescriptionId: p._id,
                 doctorName: p.doctorName,
                 date: p.date,
                 diagnosis: p.diagnosis,
-                medicines: p.medicines.map(m => m.name), // Simplifying for view
-                fullMedicines: p.medicines // Providing full details too
+                medicines: p.medicines.map(m => m.name),
+                fullMedicines: p.medicines
             }))
         };
 
@@ -187,7 +181,7 @@ router.delete('/medicines/:id', protect, authorize('Patient'), async (req, res) 
 });
 
 // Upload Prescription Image or PDF to Cloudinary & Run AI Extraction
-router.post('/prescriptions/upload', protect, authorize('Patient'), upload.single('file'), async (req, res) => {
+router.post('/prescriptions/upload', protect, authorize('Patient'), medicalUpload.single('file'), async (req, res) => {
     try {
         if (!req.file) {
             return res.status(400).json({ message: 'No file uploaded' });
@@ -220,7 +214,7 @@ router.post('/prescriptions/scanned', protect, authorize('Patient'), async (req,
             doctorName: doctorName || 'Scanned Prescription',
             date: date || prescriptionDate ? new Date(date || prescriptionDate) : new Date(),
             diagnosis: diagnosis || 'Patient Uploaded Prescription',
-            patientName: req.user.name,
+            patientName: req.user.username || 'Patient',
             attachmentUrl: attachmentUrl || null,
             source: 'Scanned',
             medicines: Array.isArray(medicines) ? medicines : []
@@ -256,12 +250,8 @@ router.post('/prescriptions/scanned', protect, authorize('Patient'), async (req,
 // Get Dashboard Stats
 router.get('/dashboard-stats', protect, authorize('Patient'), async (req, res) => {
     try {
-        const abhaId = req.user.abhaId;
-        if (!abhaId) {
-            return res.status(400).json({ message: 'User does not have an ABHA ID linked' });
-        }
-        
-        const prescriptions = await Prescription.find({ abhaId });
+        const filter = buildPatientRecordFilter(req.user);
+        const prescriptions = await Prescription.find(filter);
         
         // Calculate active medicines (unique medicines across all prescriptions)
         const uniqueMedicines = new Set();
@@ -322,8 +312,13 @@ router.get('/history', protect, authorize('Patient'), async (req, res) => {
 // Get all appointments for a patient
 router.get('/appointments', protect, authorize('Patient'), async (req, res) => {
     try {
-        const abhaId = req.user.abhaId;
-        const appointments = await Appointment.find({ abhaId }).populate('doctorId', 'username speciality').sort({ date: -1 });
+        const orClauses = [{ patientId: req.user._id }];
+        if (req.user.abhaId) {
+            orClauses.push({ abhaId: req.user.abhaId });
+        }
+        const appointments = await Appointment.find({ $or: orClauses })
+            .populate('doctorId', 'username speciality')
+            .sort({ date: -1 });
         res.json(appointments);
     } catch (error) {
         console.error(error);
@@ -334,17 +329,19 @@ router.get('/appointments', protect, authorize('Patient'), async (req, res) => {
 // Create new appointment
 router.post('/appointments', protect, authorize('Patient'), async (req, res) => {
     try {
-        const { doctorId, date, notes } = req.body;
-        const abhaId = req.user.abhaId;
-        
+        const { doctorId, date, notes, consultationMode } = req.body;
+        const abhaId = req.user.abhaId || req.user._id.toString();
+
         if (!doctorId || !date) return res.status(400).json({ message: 'doctorId and date are required' });
 
         const appointment = await Appointment.create({
             doctorId,
+            patientId: req.user._id,
             abhaId,
             patientName: req.user.username,
             date,
             notes,
+            consultationMode: consultationMode || 'InPerson',
             status: 'Pending'
         });
         res.status(201).json(appointment);
@@ -357,8 +354,11 @@ router.post('/appointments', protect, authorize('Patient'), async (req, res) => 
 // Accept reschedule request
 router.post('/appointments/:id/accept-reschedule', protect, authorize('Patient'), async (req, res) => {
     try {
-        const abhaId = req.user.abhaId;
-        const appointment = await Appointment.findOne({ _id: req.params.id, abhaId });
+        const orClauses = [{ patientId: req.user._id }];
+        if (req.user.abhaId) {
+            orClauses.push({ abhaId: req.user.abhaId });
+        }
+        const appointment = await Appointment.findOne({ _id: req.params.id, $or: orClauses });
         if (!appointment) return res.status(404).json({ message: 'Appointment not found' });
         
         if (appointment.status !== 'RescheduleRequested') {

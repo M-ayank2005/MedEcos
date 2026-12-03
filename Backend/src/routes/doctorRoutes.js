@@ -5,6 +5,7 @@ const Prescription = require('../models/Prescription');
 const User = require('../models/User');
 const Appointment = require('../models/Appointment');
 const abhaController = require('../controllers/abhaController');
+const { resolvePatient, buildPatientRecordFilter } = require('../utils/patientResolver');
 
 const crypto = require('crypto');
 
@@ -46,15 +47,24 @@ router.post('/prescriptions', protect, authorize('Doctor'), async (req, res) => 
             signaturePayload: payload
         });
 
-        // Mark the active appointment as Finished
-        const appointment = await Appointment.findOne({
+        // Mark the active appointment as Completed
+        const appointmentFilter = {
             doctorId: req.user.id,
-            abhaId: abhaId,
             status: { $in: ['Pending', 'Confirmed'] }
-        }).sort({ date: 1 });
-        
+        };
+        const resolvedPatient = await resolvePatient(abhaId);
+        if (resolvedPatient) {
+            appointmentFilter.$or = [
+                { abhaId: abhaId },
+                { patientId: resolvedPatient._id }
+            ];
+        } else {
+            appointmentFilter.abhaId = abhaId;
+        }
+        const appointment = await Appointment.findOne(appointmentFilter).sort({ date: 1 });
+
         if (appointment) {
-            appointment.status = 'Finished';
+            appointment.status = 'Completed';
             await appointment.save();
         }
 
@@ -65,10 +75,10 @@ router.post('/prescriptions', protect, authorize('Doctor'), async (req, res) => 
     }
 });
 
-// Search Patient by ABHA
+// Search Patient by ABHA or User ID
 router.get('/patients/:abhaId', protect, authorize('Doctor'), async (req, res) => {
     try {
-        const patient = await User.findOne({ abhaId: req.params.abhaId, role: 'Patient' });
+        const patient = await resolvePatient(req.params.abhaId);
         if (!patient) {
             return res.status(404).json({ message: 'Patient not found' });
         }
@@ -84,7 +94,9 @@ router.post('/patients/abha-register', protect, authorize('Doctor'), abhaControl
 // Get Patient Prescriptions
 router.get('/prescriptions/:abhaId', protect, authorize('Doctor'), async (req, res) => {
     try {
-        const prescriptions = await Prescription.find({ abhaId: req.params.abhaId }).sort({ date: -1 });
+        const patient = await resolvePatient(req.params.abhaId);
+        const filter = patient ? buildPatientRecordFilter(patient) : { abhaId: req.params.abhaId };
+        const prescriptions = await Prescription.find(filter).sort({ date: -1 });
         res.json(prescriptions);
     } catch (error) {
         console.error(error);
@@ -222,7 +234,7 @@ router.post('/appointments/:id/finish', protect, authorize('Doctor'), async (req
         const appointment = await Appointment.findOne({ _id: req.params.id, doctorId: req.user.id });
         if (!appointment) return res.status(404).json({ message: 'Appointment not found' });
         
-        appointment.status = 'Finished';
+        appointment.status = 'Completed';
         await appointment.save();
         res.json(appointment);
     } catch (error) {

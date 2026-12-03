@@ -4,10 +4,8 @@ const { protect, authorize } = require('../middleware/authMiddleware');
 const Prescription = require('../models/Prescription');
 const User = require('../models/User');
 const LabTestOrder = require('../models/LabTestOrder');
-const multer = require('multer');
 const { uploadToCloudinary, deleteFromCloudinaryByUrl } = require('../utils/cloudinary');
-
-const upload = multer({ storage: multer.memoryStorage() });
+const { medicalUpload } = require('../utils/uploadHelper');
 
 // Get Lab Tests for a Patient (Lookup by ABHA ID)
 router.get('/patients/:abhaId/lab-tests', protect, authorize('Pathologist'), async (req, res) => {
@@ -134,7 +132,7 @@ router.get('/orders', protect, authorize('Pathologist'), async (req, res) => {
 });
 
 // Update Lab Test Order Status
-router.put('/orders/:id/status', protect, authorize('Pathologist'), upload.single('reportFile'), async (req, res) => {
+router.put('/orders/:id/status', protect, authorize('Pathologist'), medicalUpload.single('reportFile'), async (req, res) => {
     try {
         const { status } = req.body;
         if (!['Pending', 'In_Progress', 'Completed'].includes(status)) {

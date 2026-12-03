@@ -5,8 +5,12 @@ const createTransporter = () => {
     const port = parseInt(process.env.EMAIL_PORT || '587', 10);
     const secure = port === 465; // DO NOT use 465 on Render; 587 uses STARTTLS (secure: false)
 
-    const user = process.env.EMAIL_USER || 'medecosmail@gmail.com';
-    const pass = (process.env.EMAIL_APP_PASSWORD || process.env.EMAIL_PASS || 'tcll qyrr ntjg pona').replace(/['"\s]/g, '').trim();
+    const user = process.env.EMAIL_USER;
+    const pass = (process.env.EMAIL_APP_PASSWORD || process.env.EMAIL_PASS || '').replace(/['"\s]/g, '').trim();
+
+    if (!user || !pass) {
+        throw new Error('SMTP credentials (EMAIL_USER / EMAIL_APP_PASSWORD) are not configured.');
+    }
 
     return nodemailer.createTransport({
         host: host,
@@ -167,8 +171,9 @@ const sendOtpEmail = async (toEmail, otp, purpose = 'Verification') => {
     }
 
     // 3. Fallback to standard SMTP (Port 587/465)
+    const fromEmail = process.env.EMAIL_USER || 'noreply@medecos.local';
     const mailOptions = {
-        from: '"MedEcos Security" <medecosmail@gmail.com>',
+        from: `"MedEcos Security" <${fromEmail}>`,
         to: toEmail,
         subject: `MedEcos Verification Code: ${otp}`,
         html: htmlContent

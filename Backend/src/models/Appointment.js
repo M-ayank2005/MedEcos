@@ -6,9 +6,16 @@ const appointmentSchema = new mongoose.Schema({
         ref: 'User',
         required: true
     },
+    patientId: {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'User',
+        required: false,
+        index: true
+    },
     abhaId: {
         type: String,
-        required: true
+        required: false,
+        index: true
     },
     patientName: {
         type: String,
@@ -31,6 +38,11 @@ const appointmentSchema = new mongoose.Schema({
     },
     rescheduleNotes: {
         type: String
+    },
+    consultationMode: {
+        type: String,
+        enum: ['InPerson', 'Video'],
+        default: 'InPerson'
     }
 }, { timestamps: true });
 
