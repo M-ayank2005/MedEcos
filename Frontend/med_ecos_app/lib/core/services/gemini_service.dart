@@ -1,11 +1,10 @@
 import 'dart:convert';
-import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
+import '../utils/constants.dart';
 
 class GeminiService {
-
-  // Local cache of known drug interactions to avoid unnecessary API calls.
-  // Keys are lowercase medicine name keywords; values are maps of interacting keywords -> reason.
+  // Local cache of known drug interactions for zero-latency offline safety checks.
   static const Map<String, Map<String, String>> _knownInteractions = {
     'aspirin': {
       'ibuprofen': 'Both Aspirin and Ibuprofen are NSAIDs. Taking them together significantly increases the risk of gastrointestinal bleeding and reduces the cardioprotective effect of Aspirin.',
@@ -38,32 +37,51 @@ class GeminiService {
     },
   };
 
-  /// Checks for drug interactions locally first. Only calls Gemini API if no local match found.
-  static Future<String?> checkMedicineClashes(List<String> currentMedicines, String newMedicine) async {
-    print("--- GEMINI CLASH CHECK ---");
-    print("Current Meds: $currentMedicines");
-    print("New Med: $newMedicine");
+  static Future<Map<String, String>> _authHeaders() async {
+    final prefs = await SharedPreferences.getInstance();
+    final token = prefs.getString('jwt_token') ?? '';
+    return {
+      'Content-Type': 'application/json',
+      if (token.isNotEmpty) 'Authorization': 'Bearer $token',
+    };
+  }
 
-    // 1. Fast local check first
-    final localResult = _checkLocalInteractions(currentMedicines, newMedicine);
-    if (localResult != null) {
-      print("--- LOCAL MATCH FOUND ---");
-      print(localResult);
-      return localResult;
-    }
+  /// Checks for drug-drug and patient-allergy interactions via Backend AI Proxy,
+  /// with instant local fallback if offline.
+  static Future<String?> checkMedicineClashes(
+    List<String> currentMedicines,
+    String newMedicine, {
+    String? patientIdentifier,
+  }) async {
+    try {
+      final headers = await _authHeaders();
+      final res = await http
+          .post(
+            Uri.parse('${AppConstants.apiBaseUrl}/api/v1/ai/check-clashes'),
+            headers: headers,
+            body: jsonEncode({
+              'currentMedicines': currentMedicines,
+              'newMedicine': newMedicine,
+              if (patientIdentifier != null && patientIdentifier.isNotEmpty) 'patientIdentifier': patientIdentifier,
+            }),
+          )
+          .timeout(const Duration(seconds: 12));
 
-    // 2. Fall back to Gemini API for unknowns
-    return _callGemini(currentMedicines, newMedicine);
+      if (res.statusCode == 200) {
+        final data = jsonDecode(res.body) as Map<String, dynamic>;
+        return data['result'] as String?;
+      }
+    } catch (_) {}
+
+    return _checkLocalInteractions(currentMedicines, newMedicine);
   }
 
   static String? _checkLocalInteractions(List<String> currentMedicines, String newMedicine) {
     final newLower = newMedicine.toLowerCase();
     for (final existing in currentMedicines) {
       final existingLower = existing.toLowerCase();
-      // Check if new medicine clashes with an existing one (both directions)
       for (final entry in _knownInteractions.entries) {
         if (newLower.contains(entry.key)) {
-          // newMedicine is a known risky drug
           for (final subEntry in entry.value.entries) {
             if (existingLower.contains(subEntry.key)) {
               return "CLASH: ${subEntry.value}";
@@ -71,7 +89,6 @@ class GeminiService {
           }
         }
         if (existingLower.contains(entry.key)) {
-          // existing medicine is a known risky drug
           for (final subEntry in entry.value.entries) {
             if (newLower.contains(subEntry.key)) {
               return "CLASH: ${subEntry.value}";
@@ -83,115 +100,58 @@ class GeminiService {
     return null;
   }
 
-  static Future<String?> _callGemini(List<String> currentMedicines, String newMedicine) async {
-    final apiKey = (dotenv.isInitialized ? dotenv.env['GEMINI_API_KEY'] : null) ?? const String.fromEnvironment('GEMINI_API_KEY');
-    
-    if (apiKey.isEmpty) {
-      return null; // No key, skip silently
-    }
-
-    final prompt = """
-I am a medical professional. Check for severe drug interactions.
-Existing patient medicines: ${currentMedicines.isEmpty ? "None" : currentMedicines.join(', ')}.
-New medicine to add: $newMedicine.
-
-Respond STRICTLY with "CLASH: <reason>" if there is a severe or notable interaction.
-Respond STRICTLY with "NO_CLASH" if there are no interactions. Nothing else.
-""";
-
-    final url = Uri.parse(
-      'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=$apiKey',
-    );
-
-    final body = jsonEncode({
-      "contents": [{"parts": [{"text": prompt}]}],
-      "generationConfig": {"temperature": 0.1, "maxOutputTokens": 150}
-    });
-
-    try {
-      final response = await http.post(
-        url,
-        headers: {"Content-Type": "application/json"},
-        body: body,
-      );
-      print("--- GEMINI HTTP STATUS ---");
-      print(response.statusCode);
-
-      if (response.statusCode == 200) {
-        final decoded = jsonDecode(response.body);
-        final text = decoded['candidates']?[0]?['content']?['parts']?[0]?['text'] as String?;
-        final trimmed = text?.trim();
-        print("--- GEMINI RESPONSE ---");
-        print(trimmed);
-        return trimmed;
-      } else if (response.statusCode == 429) {
-        // Rate limited - quietly skip to not block the doctor
-        print("--- GEMINI RATE LIMITED (skipping) ---");
-        return null;
-      } else {
-        print("--- GEMINI ERROR: ${response.statusCode} ---");
-        return null;
-      }
-    } catch (e) {
-      print("--- GEMINI EXCEPTION ---");
-      print(e);
-      return null;
-    }
-  }
-
-  /// Conversational Chatbot API using Gemini
+  /// Conversational Vaidya AI Chatbot proxied securely through the backend.
   static Future<String?> chatWithGemini({
     required List<Map<String, String>> history,
     required String systemInstruction,
   }) async {
-    final apiKey = (dotenv.isInitialized ? dotenv.env['GEMINI_API_KEY'] : null) ?? const String.fromEnvironment('GEMINI_API_KEY');
-
-    if (apiKey.isEmpty) {
-      return "I'm sorry, my AI connection is currently offline.";
-    }
-
-    // Convert history format to Gemini format
-    // history expected format: [{'role': 'user', 'text': 'hi'}, {'role': 'model', 'text': 'hello'}]
-    final contents = history.map((msg) {
-      return {
-        "role": msg['role'] == 'user' ? 'user' : 'model',
-        "parts": [{"text": msg['text'] ?? ''}]
-      };
-    }).toList();
-
-    final url = Uri.parse(
-      'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=$apiKey',
-    );
-
-    final body = jsonEncode({
-      "systemInstruction": {
-        "parts": [{"text": systemInstruction}]
-      },
-      "contents": contents,
-      "generationConfig": {
-        "temperature": 0.5, // Balanced precision & conversational tone for healthcare
-        "maxOutputTokens": 800
-      }
-    });
-
     try {
-      final response = await http.post(
-        url,
-        headers: {"Content-Type": "application/json"},
-        body: body,
-      ).timeout(const Duration(seconds: 30));
+      final headers = await _authHeaders();
+      final response = await http
+          .post(
+            Uri.parse('${AppConstants.apiBaseUrl}/api/v1/ai/chat'),
+            headers: headers,
+            body: jsonEncode({
+              'history': history,
+              'systemInstruction': systemInstruction,
+            }),
+          )
+          .timeout(const Duration(seconds: 30));
 
       if (response.statusCode == 200) {
-        final decoded = jsonDecode(response.body);
-        final text = decoded['candidates']?[0]?['content']?['parts']?[0]?['text'] as String?;
-        return text?.trim() ?? "I didn't understand that.";
-      } else {
-        print("Gemini Chat Error: ${response.statusCode} - ${response.body}");
-        return "DEBUG ERROR: ${response.statusCode} - ${response.body}";
+        final decoded = jsonDecode(response.body) as Map<String, dynamic>;
+        return decoded['reply']?.toString().trim() ?? "I didn't understand that.";
       }
+      return "Vaidya AI is temporarily unavailable (${response.statusCode}). Please try again shortly.";
     } catch (e) {
-      print("Gemini Chat Exception: $e");
-      return "DEBUG EXCEPTION: $e";
+      return "Unable to connect to Vaidya AI right now. Please check your internet connection.";
     }
+  }
+
+  /// Opt-in plain-language explanation of a lab report via backend AI proxy.
+  static Future<String> explainLabReport({
+    required String testName,
+    String? resultSummary,
+    String? notes,
+  }) async {
+    try {
+      final headers = await _authHeaders();
+      final res = await http
+          .post(
+            Uri.parse('${AppConstants.apiBaseUrl}/api/v1/ai/explain-report'),
+            headers: headers,
+            body: jsonEncode({
+              'testName': testName,
+              if (resultSummary != null) 'resultSummary': resultSummary,
+              if (notes != null) 'notes': notes,
+            }),
+          )
+          .timeout(const Duration(seconds: 20));
+      if (res.statusCode == 200) {
+        final data = jsonDecode(res.body) as Map<String, dynamic>;
+        return data['explanation']?.toString() ?? 'No explanation available.';
+      }
+    } catch (_) {}
+    return 'Unable to generate an AI summary right now. Please consult your doctor for report interpretation.';
   }
 }

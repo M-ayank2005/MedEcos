@@ -10,7 +10,8 @@ import '../widgets/doctor_bottom_sheet.dart';
 import '../../../core/widgets/medecos_loader.dart';
 
 class DoctorsMapScreen extends StatefulWidget {
-  const DoctorsMapScreen({super.key});
+  final String? initialSpecialization;
+  const DoctorsMapScreen({super.key, this.initialSpecialization});
 
   @override
   State<DoctorsMapScreen> createState() => _DoctorsMapScreenState();
@@ -32,6 +33,9 @@ class _DoctorsMapScreenState extends State<DoctorsMapScreen> {
   @override
   void initState() {
     super.initState();
+    if (widget.initialSpecialization != null && widget.initialSpecialization!.isNotEmpty) {
+      _selectedSpec = widget.initialSpecialization!;
+    }
     _locateMe();
     _refreshDoctors();
     _searchController.addListener(_refreshDoctors);

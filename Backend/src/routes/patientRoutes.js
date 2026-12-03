@@ -44,7 +44,7 @@ router.get('/profile', protect, authorize('Patient'), async (req, res) => {
 // Update Profile (Routine Settings, Custom Reminder Medicines, & Profile Details)
 router.put('/profile', protect, authorize('Patient'), async (req, res) => {
     try {
-        const { routine, customMedicines, deletedReminders, abhaId, username, mobileNumber, age, gender, bloodGroup } = req.body;
+        const { routine, customMedicines, deletedReminders, abhaId, username, mobileNumber, age, gender, bloodGroup, allergies } = req.body;
         if (routine) req.user.routine = routine;
         if (customMedicines !== undefined) req.user.customMedicines = customMedicines;
         if (deletedReminders !== undefined) req.user.deletedReminders = deletedReminders;
@@ -54,6 +54,7 @@ router.put('/profile', protect, authorize('Patient'), async (req, res) => {
         if (age !== undefined) req.user.age = age;
         if (gender) req.user.gender = gender;
         if (bloodGroup) req.user.bloodGroup = bloodGroup;
+        if (Array.isArray(allergies)) req.user.allergies = allergies;
         await req.user.save();
         res.json(req.user);
     } catch (error) {

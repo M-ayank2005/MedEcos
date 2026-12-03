@@ -6,6 +6,7 @@ import 'package:printing/printing.dart';
 import 'package:pdf/pdf.dart';
 import 'package:intl/intl.dart';
 import 'package:url_launcher/url_launcher.dart';
+import '../../../core/services/gemini_service.dart';
 import '../../../core/widgets/medecos_loader.dart';
 
 class PatientLabOrdersScreen extends StatefulWidget {
@@ -175,17 +176,48 @@ class _PatientLabOrdersScreenState extends State<PatientLabOrdersScreen> {
                         ),
                         if (status == 'Completed' && hasValidPdf) ...[
                           const SizedBox(height: 16),
-                          Align(
-                            alignment: Alignment.centerRight,
-                            child: ElevatedButton.icon(
-                              onPressed: () => _viewReport(order['reportPdf']),
-                              icon: const Icon(Icons.picture_as_pdf, size: 16),
-                              label: const Text("View Report"),
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: AppColors.primary,
-                                foregroundColor: Colors.white,
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.end,
+                            children: [
+                              OutlinedButton.icon(
+                                onPressed: () async {
+                                  showDialog(
+                                    context: context,
+                                    barrierDismissible: false,
+                                    builder: (_) => const Center(child: MedEcosLoader(message: 'Summarizing report...')),
+                                  );
+                                  final explanation = await GeminiService.explainLabReport(
+                                    testName: order['testName']?.toString() ?? 'Lab Test',
+                                    resultSummary: order['resultSummary']?.toString(),
+                                    notes: order['notes']?.toString(),
+                                  );
+                                  if (!mounted) return;
+                                  Navigator.pop(context);
+                                  showDialog(
+                                    context: context,
+                                    builder: (ctx) => AlertDialog(
+                                      title: Text('${order['testName'] ?? 'Lab'} Summary'),
+                                      content: SingleChildScrollView(child: Text(explanation)),
+                                      actions: [
+                                        TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close')),
+                                      ],
+                                    ),
+                                  );
+                                },
+                                icon: const Icon(Icons.auto_awesome, size: 16),
+                                label: const Text("Explain (AI)"),
                               ),
-                            ),
+                              const SizedBox(width: 10),
+                              ElevatedButton.icon(
+                                onPressed: () => _viewReport(order['reportPdf']),
+                                icon: const Icon(Icons.picture_as_pdf, size: 16),
+                                label: const Text("View Report"),
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: AppColors.primary,
+                                  foregroundColor: Colors.white,
+                                ),
+                              ),
+                            ],
                           )
                         ]
                       ],

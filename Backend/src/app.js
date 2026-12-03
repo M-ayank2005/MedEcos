@@ -43,6 +43,15 @@ function createApp() {
     const consentRoutes = require('./routes/consentRoutes');
     const { patientShareRouter, publicShareRouter } = require('./routes/shareRoutes');
     const auditRoutes = require('./routes/auditRoutes');
+    const aiRoutes = require('./routes/aiRoutes');
+
+    const aiLimiter = rateLimit({
+        windowMs: 15 * 60 * 1000,
+        max: isTest ? 1000 : 60,
+        standardHeaders: true,
+        legacyHeaders: false,
+        message: { message: 'Too many AI requests, please slow down.' }
+    });
 
     const shareUnlockLimiter = rateLimit({
         windowMs: 15 * 60 * 1000,
@@ -62,6 +71,7 @@ function createApp() {
     app.use('/api/v1/consents', consentRoutes);
     app.use('/api/v1/shares', patientShareRouter);
     app.use('/api/v1/audit', auditRoutes);
+    app.use('/api/v1/ai', aiLimiter, aiRoutes);
 
     app.use('/api/abdm', abdmRoutes);
     app.use('/v0.5', abdmRoutes);

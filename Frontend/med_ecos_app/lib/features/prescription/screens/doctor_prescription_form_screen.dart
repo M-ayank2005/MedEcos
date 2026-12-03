@@ -116,7 +116,11 @@ class _PrescriptionFormScreenState extends State<PrescriptionFormScreen> {
     // If the patient is already taking Aspirin, and the doctor is adding Aspirin to this form, then testing Ibuprofen.
     final allCurrentMedsList = {...currentMedsSet, ...addingMedicinesSet}.toList();
 
-    final result = await GeminiService.checkMedicineClashes(allCurrentMedsList, newMedicineName);
+    final result = await GeminiService.checkMedicineClashes(
+      allCurrentMedsList,
+      newMedicineName,
+      patientIdentifier: widget.patientId,
+    );
 
     if (mounted) Navigator.pop(context); // Close loading
 
