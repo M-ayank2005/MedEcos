@@ -1,7 +1,9 @@
 class AppConstants {
-  // Use localhost for local development since the start_all.sh exposes the backend on port 5000.
-  // Change to 'https://medecos-backend.onrender.com' for production deployments.
-  static const String apiBaseUrl = 'https://medecos-backend.onrender.com';
+  // Configurable via --dart-define=API_BASE_URL=http://10.0.2.2:5000
+  static const String apiBaseUrl = String.fromEnvironment(
+    'API_BASE_URL',
+    defaultValue: 'https://medecos-backend.onrender.com',
+  );
 
   /// Ensures a doctor's name cleanly starts with exactly one 'Dr.' prefix
   /// and strips out redundant prefixes such as 'Dr. Dr.', 'Dr. Doctor', 'Doctor', etc.

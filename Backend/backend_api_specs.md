@@ -169,3 +169,41 @@
   "signaturePayload": "exact_json_string_signed"
 }
 ```
+
+---
+
+## 8. End-Sem Protected Health Vault, Consent, Sharing & Locality Endpoints
+
+### Health Vault (`/api/v1/vault`)
+- `GET /api/v1/vault/folders` *(Patient)* — Lists folders (auto-seeds 5 default folders).
+- `POST /api/v1/vault/folders` *(Patient)* — Creates custom folder.
+- `PATCH /api/v1/vault/folders/:id` | `DELETE /api/v1/vault/folders/:id` *(Patient)*
+- `GET /api/v1/vault/documents` *(Patient, or Practitioner with `?patientId=` + active `ConsentGrant`)*
+- `POST /api/v1/vault/documents` *(Patient multipart)* — Uploads to authenticated Cloudinary storage + SHA-256 checksum + `AuditLog`.
+- `GET /api/v1/vault/documents/:id/access` *(Owner or Grantee with active `ConsentGrant`)* — Returns short-lived signed URL and writes `AuditLog`.
+- `DELETE /api/v1/vault/documents/:id` *(Patient)*
+
+### Consent & Audit (`/api/v1/consents`, `/api/v1/audit`)
+- `GET /api/v1/consents/providers` *(Patient)* — Lists verified Doctors, Pharmacists, Pathologists.
+- `POST /api/v1/consents/request` *(Practitioner)* — Creates `PENDING` consent request.
+- `POST /api/v1/consents/grant` *(Patient)* — Proactively grants scoped, time-limited consent.
+- `GET /api/v1/consents/my` *(Patient)* | `GET /api/v1/consents/received` *(Practitioner)*
+- `PATCH /api/v1/consents/:id/respond` *(Patient)* — Approve/customize or Reject.
+- `POST /api/v1/consents/:id/revoke` *(Patient)* — Immediate revocation.
+- `GET /api/v1/audit/my` *(Patient)* — Paginated `"Who Accessed My Records"` timeline.
+
+### PIN-Protected Share Links (`/api/v1/shares`, `/api/share`)
+- `POST /api/v1/shares` *(Patient)* — Generates `shortCode` + `shareToken` protected by 4–8 digit PIN, expiry, and `maxViews`.
+- `GET /api/v1/shares` | `POST /api/v1/shares/:id/revoke` *(Patient)*
+- `GET /api/share/:codeOrToken/meta` *(Public)* — Non-PHI metadata only.
+- `POST /api/share/:codeOrToken/unlock` *(Public, 5-strike lockout)* — Verifies PIN and issues short-lived `viewToken`.
+- `GET /api/share/:codeOrToken/items/:itemType/:itemId` *(Bearer `viewToken`)*
+
+### Locality Facilities, Closed-Loop Labs, Atomic Billing & AI Proxy
+- `GET /api/public/facilities?role=Doctor|Pathologist|Pharmacist&lat=...&lng=...&medicine=...`
+- `GET /api/v1/doctor/patients/:abhaId/lab-orders` *(Consent-enforced)*
+- `POST /api/v1/doctor/lab-orders` *(Doctor)*
+- `GET /api/v1/pharmacist/inventory/alerts` *(Pharmacist)*
+- `GET /api/v1/patient/doctors/:doctorId/booked-slots` *(Patient)*
+- `POST /api/v1/ai/check-clashes` | `POST /api/v1/ai/chat` | `POST /api/v1/ai/explain-report` *(Authenticated)*
+
