@@ -7,6 +7,8 @@ import 'package:printing/printing.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../../core/theme/app_colors.dart';
 import '../models/document_model.dart';
+import '../services/health_vault_service.dart';
+import '../../sharing/widgets/share_document_sheet.dart';
 
 class DocumentViewerScreen extends StatelessWidget {
   final MedicalDocumentModel document;
@@ -29,6 +31,17 @@ class DocumentViewerScreen extends StatelessWidget {
           return await file.readAsBytes();
         }
       } catch (_) {}
+    }
+    if (document.isCloudBacked) {
+      final signedUrl = await HealthVaultService().getAuthorizedAccessUrl(document.id);
+      if (signedUrl != null && signedUrl.isNotEmpty) {
+        try {
+          final response = await http.get(Uri.parse(signedUrl));
+          if (response.statusCode == 200) {
+            return response.bodyBytes;
+          }
+        } catch (_) {}
+      }
     }
     if (document.cloudUrl != null && document.cloudUrl!.isNotEmpty) {
       try {
@@ -65,6 +78,19 @@ class DocumentViewerScreen extends StatelessWidget {
           ],
         ),
         actions: [
+          if (document.isCloudBacked)
+            IconButton(
+              icon: const Icon(Icons.lock_person, color: Colors.white),
+              tooltip: 'Protected Share',
+              onPressed: () {
+                showModalBottomSheet(
+                  context: context,
+                  isScrollControlled: true,
+                  backgroundColor: Colors.transparent,
+                  builder: (_) => ShareDocumentSheet(document: document),
+                );
+              },
+            ),
           IconButton(
             icon: const Icon(Icons.share, color: Colors.white),
             tooltip: 'Share / Download',

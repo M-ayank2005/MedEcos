@@ -4,7 +4,11 @@ const { protect, authorize } = require('../middleware/authMiddleware');
 const Prescription = require('../models/Prescription');
 const User = require('../models/User');
 const Inventory = require('../models/Inventory');
+const ConsentGrant = require('../models/ConsentGrant');
 const abhaController = require('../controllers/abhaController');
+const { resolvePatient, buildPatientRecordFilter } = require('../utils/patientResolver');
+const { findActiveGrant } = require('../services/consentService');
+const { logAuditEvent } = require('../services/auditService');
 
 // Get Dashboard Stats
 router.get('/dashboard-stats', protect, authorize('Pharmacist'), async (req, res) => {
@@ -39,14 +43,26 @@ router.get('/dashboard-stats', protect, authorize('Pharmacist'), async (req, res
 // Register Patient via ABHA OTP (Pharmacist)
 router.post('/patients/abha-register', protect, authorize('Pharmacist'), abhaController.registerPatientViaAbha);
 
-// Get Pharmacist's Patients
+// Get Pharmacist's Patients (scoped to billed, registered, or actively consenting patients)
 router.get('/patients', protect, authorize('Pharmacist'), async (req, res) => {
     try {
         const provider = await User.findById(req.user.id);
-        const uniqueAbhaIds = await Prescription.distinct('abhaId'); // For pharmacist, it might just be all prescriptions or just those they interacted with
-        const allPatientIds = [...new Set([...uniqueAbhaIds, ...(provider.patients || [])])];
-        
-        const patients = await User.find({ abhaId: { $in: allPatientIds }, role: 'Patient' });
+        const billedAbhaIds = await Bill.distinct('abhaId', { pharmacistId: req.user.id });
+        const activeGrants = await ConsentGrant.find({
+            granteeId: req.user._id,
+            status: 'ACTIVE',
+            expiresAt: { $gt: new Date() }
+        }).select('patientId');
+        const consentedPatientIds = activeGrants.map(g => g.patientId);
+        const allAbhaIds = [...new Set([...billedAbhaIds.filter(Boolean), ...(provider.patients || [])])];
+
+        const patients = await User.find({
+            role: 'Patient',
+            $or: [
+                { _id: { $in: consentedPatientIds } },
+                ...(allAbhaIds.length > 0 ? [{ abhaId: { $in: allAbhaIds } }] : [])
+            ]
+        }).select('-password -privateKey -aadhaarNumber');
         res.json(patients);
     } catch (error) {
         console.error(error);
@@ -54,10 +70,30 @@ router.get('/patients', protect, authorize('Pharmacist'), async (req, res) => {
     }
 });
 
-// Get Pharmacist's Prescriptions (Unfulfilled)
+// Get Pharmacist's Prescriptions (scoped ONLY to patients with active ConsentGrant)
 router.get('/prescriptions', protect, authorize('Pharmacist'), async (req, res) => {
     try {
-        const prescriptions = await Prescription.find({ fulfillmentStatus: 'Unfulfilled' }).sort({ date: -1 });
+        const now = new Date();
+        const activeGrants = await ConsentGrant.find({
+            granteeId: req.user._id,
+            status: 'ACTIVE',
+            expiresAt: { $gt: now },
+            scopes: 'PRESCRIPTIONS'
+        });
+
+        if (activeGrants.length === 0) {
+            return res.json([]);
+        }
+
+        const patientIds = activeGrants.map(g => g.patientId);
+        const patients = await User.find({ _id: { $in: patientIds } }).select('_id abhaId');
+        const idStrings = patients.map(p => p._id.toString());
+        const abhaIds = patients.map(p => p.abhaId).filter(Boolean);
+
+        const prescriptions = await Prescription.find({
+            fulfillmentStatus: 'Unfulfilled',
+            abhaId: { $in: [...idStrings, ...abhaIds] }
+        }).sort({ date: -1 });
         res.json(prescriptions);
     } catch (error) {
         console.error(error);
@@ -65,16 +101,80 @@ router.get('/prescriptions', protect, authorize('Pharmacist'), async (req, res) 
     }
 });
 
-// Update Prescription Pharmacist Notes
+// Lookup a specific patient's prescriptions with ConsentGrant verification
+router.get('/patients/:abhaId/prescriptions', protect, authorize('Pharmacist'), async (req, res) => {
+    try {
+        const patient = await resolvePatient(req.params.abhaId);
+        if (!patient) {
+            return res.status(404).json({ message: 'Patient not found' });
+        }
+
+        const grant = await findActiveGrant({
+            patientId: patient._id,
+            granteeId: req.user._id,
+            requiredScope: 'PRESCRIPTIONS'
+        });
+
+        if (!grant) {
+            return res.status(403).json({
+                consentRequired: true,
+                message: 'Patient consent is required to access prescriptions.',
+                patient: {
+                    _id: patient._id,
+                    username: patient.username,
+                    abhaId: patient.abhaId
+                }
+            });
+        }
+
+        const filter = buildPatientRecordFilter(patient);
+        const prescriptions = await Prescription.find(filter).sort({ date: -1 });
+
+        await logAuditEvent({
+            req,
+            patientId: patient._id,
+            actorId: req.user._id,
+            actorRole: 'Pharmacist',
+            actorName: req.user.username || 'Pharmacist',
+            action: 'PRESCRIPTION_VIEWED',
+            resourceType: 'PatientProfile',
+            resourceId: patient._id,
+            consentGrantId: grant._id
+        });
+
+        res.json(prescriptions);
+    } catch (error) {
+        console.error(error);
+        res.status(500).json({ message: 'Server error' });
+    }
+});
+
+// Update Prescription Pharmacist Notes (Consent-checked)
 router.put('/prescriptions/:id/notes', protect, authorize('Pharmacist'), async (req, res) => {
     try {
         const { pharmacistNotes } = req.body;
         const prescription = await Prescription.findById(req.params.id);
-        
+
         if (!prescription) return res.status(404).json({ message: 'Prescription not found' });
-        
+
+        const patient = await resolvePatient(prescription.abhaId);
+        if (patient) {
+            const grant = await findActiveGrant({
+                patientId: patient._id,
+                granteeId: req.user._id,
+                requiredScope: 'PRESCRIPTIONS',
+                prescriptionId: prescription._id
+            });
+            if (!grant) {
+                return res.status(403).json({
+                    consentRequired: true,
+                    message: 'Active patient consent is required to annotate this prescription'
+                });
+            }
+        }
+
         if (pharmacistNotes !== undefined) prescription.pharmacistNotes = pharmacistNotes;
-        
+
         await prescription.save();
         res.json(prescription);
     } catch (error) {
@@ -144,6 +244,31 @@ router.post('/bills', protect, authorize('Pharmacist'), async (req, res) => {
             return res.status(400).json({ message: 'No medicines provided for billing' });
         }
 
+        let linkedPrescription = null;
+        let linkedPatient = null;
+        if (prescriptionId) {
+            linkedPrescription = await Prescription.findById(prescriptionId);
+            if (!linkedPrescription) {
+                return res.status(404).json({ message: 'Linked prescription not found' });
+            }
+            linkedPatient = await resolvePatient(linkedPrescription.abhaId);
+            if (linkedPatient) {
+                const grant = await findActiveGrant({
+                    patientId: linkedPatient._id,
+                    granteeId: req.user._id,
+                    requiredScope: 'PRESCRIPTIONS',
+                    prescriptionId: linkedPrescription._id,
+                    requireFulfill: true
+                });
+                if (!grant) {
+                    return res.status(403).json({
+                        consentRequired: true,
+                        message: 'Active patient consent with fulfillment permission is required to dispense this prescription.'
+                    });
+                }
+            }
+        }
+
         // Deduct inventory
         for (let item of medicines) {
             const inventoryItem = await Inventory.findOne({ 
@@ -168,11 +293,22 @@ router.post('/bills', protect, authorize('Pharmacist'), async (req, res) => {
         });
 
         // Mark the prescription as fulfilled
-        if (prescriptionId) {
-            const prescription = await Prescription.findById(prescriptionId);
-            if (prescription) {
-                prescription.fulfillmentStatus = 'Fulfilled';
-                await prescription.save();
+        if (linkedPrescription) {
+            linkedPrescription.fulfillmentStatus = 'Fulfilled';
+            await linkedPrescription.save();
+
+            if (linkedPatient) {
+                await logAuditEvent({
+                    req,
+                    patientId: linkedPatient._id,
+                    actorId: req.user._id,
+                    actorRole: 'Pharmacist',
+                    actorName: req.user.username || 'Pharmacist',
+                    action: 'PRESCRIPTION_FULFILLED',
+                    resourceType: 'Prescription',
+                    resourceId: linkedPrescription._id,
+                    metadata: { billId: newBill._id, grandTotal }
+                });
             }
         }
 

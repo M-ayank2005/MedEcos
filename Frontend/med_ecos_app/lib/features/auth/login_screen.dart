@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../dashboard/screens/dashboard_screen.dart';
 import 'signup_screen.dart';
 import '../support/screens/about_us_screen.dart';
+import '../sharing/screens/protected_share_viewer_screen.dart';
 import '../../../core/utils/abha_formatter.dart';
 import '../../core/utils/constants.dart';
 import '../../core/widgets/medecos_loader.dart';
@@ -523,6 +524,20 @@ class _LoginScreenState extends State<LoginScreen>
                   ),
                 ],
               ),
+            ),
+          ),
+        ),
+        const SizedBox(height: 8),
+        Center(
+          child: TextButton.icon(
+            onPressed: () => Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const ProtectedShareViewerScreen()),
+            ),
+            icon: const Icon(Icons.lock_open_rounded, size: 18, color: AppColors.primary),
+            label: const Text(
+              'Open Protected Share Code',
+              style: TextStyle(color: AppColors.primary, fontWeight: FontWeight.w600),
             ),
           ),
         ),

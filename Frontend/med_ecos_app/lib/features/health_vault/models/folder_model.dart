@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 class FolderModel {
   final String id;
   final String name;
+  final String? slug;
   final int iconCodePoint;
   final String colorHex;
   final bool isDefault;
@@ -11,6 +12,7 @@ class FolderModel {
   const FolderModel({
     required this.id,
     required this.name,
+    this.slug,
     required this.iconCodePoint,
     required this.colorHex,
     this.isDefault = false,
@@ -21,6 +23,7 @@ class FolderModel {
     return {
       'id': id,
       'name': name,
+      if (slug != null) 'slug': slug,
       'iconCodePoint': iconCodePoint,
       'colorHex': colorHex,
       'isDefault': isDefault,
@@ -30,9 +33,12 @@ class FolderModel {
 
   factory FolderModel.fromMap(Map<String, dynamic> map) {
     return FolderModel(
-      id: map['id'] as String? ?? '',
+      id: (map['_id'] ?? map['id'])?.toString() ?? '',
       name: map['name'] as String? ?? 'Untitled Folder',
-      iconCodePoint: map['iconCodePoint'] as int? ?? Icons.folder.codePoint,
+      slug: map['slug'] as String?,
+      iconCodePoint: map['iconCodePoint'] is int
+          ? map['iconCodePoint'] as int
+          : int.tryParse(map['iconCodePoint']?.toString() ?? '') ?? Icons.folder.codePoint,
       colorHex: map['colorHex'] as String? ?? '#2A75D3',
       isDefault: map['isDefault'] as bool? ?? false,
       createdAt: map['createdAt'] != null
@@ -79,6 +85,7 @@ class FolderModel {
     return FolderModel(
       id: id,
       name: name ?? this.name,
+      slug: slug,
       iconCodePoint: iconCodePoint ?? this.iconCodePoint,
       colorHex: colorHex ?? this.colorHex,
       isDefault: isDefault,

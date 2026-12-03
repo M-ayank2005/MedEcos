@@ -3,6 +3,7 @@ import '../../../core/theme/app_colors.dart';
 import '../models/folder_model.dart';
 import '../models/document_model.dart';
 import '../services/health_vault_service.dart';
+import '../../sharing/screens/consent_sharing_hub_screen.dart';
 import 'folder_details_screen.dart';
 
 class HealthVaultScreen extends StatefulWidget {
@@ -196,6 +197,16 @@ class _HealthVaultScreenState extends State<HealthVaultScreen> {
         backgroundColor: Colors.white,
         elevation: 0.5,
         actions: [
+          IconButton(
+            icon: const Icon(Icons.verified_user_outlined, color: AppColors.primary),
+            tooltip: 'Sharing, Consent & Audit Log',
+            onPressed: () {
+              Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => const ConsentSharingHubScreen()),
+              );
+            },
+          ),
           IconButton(
             icon: const Icon(Icons.create_new_folder, color: AppColors.primary),
             tooltip: 'New Folder',

@@ -21,6 +21,7 @@ import '../widgets/rearrange_medicines_sheet.dart';
 // Patient Screens
 import '../../../features/medicines/screens/medicine_list_screen.dart';
 import '../../../features/health_vault/screens/health_vault_screen.dart';
+import '../../../features/sharing/screens/consent_sharing_hub_screen.dart';
 import '../../../features/history/screens/history_screen.dart';
 import '../../../features/doctors/screens/doctors_map_screen.dart';
 import '../../../features/lab_tests/screens/patient_lab_orders_screen.dart';
@@ -312,6 +313,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         case 4: return const PatientLabOrdersScreen();
         case 5: return const patient_profile.ProfileScreen();
         case 6: return const HealthVaultScreen();
+        case 7: return const ConsentSharingHubScreen();
         default: return const Center(child: Text("Coming Soon"));
       }
     } else if (_userRole == 'Doctor') {

@@ -39,6 +39,18 @@ function createApp() {
     const publicRoutes = require('./routes/publicRoutes');
     const testRoutes = require('./routes/testRoutes');
     const agoraRoutes = require('./routes/agoraRoutes');
+    const vaultRoutes = require('./routes/vaultRoutes');
+    const consentRoutes = require('./routes/consentRoutes');
+    const { patientShareRouter, publicShareRouter } = require('./routes/shareRoutes');
+    const auditRoutes = require('./routes/auditRoutes');
+
+    const shareUnlockLimiter = rateLimit({
+        windowMs: 15 * 60 * 1000,
+        max: isTest ? 1000 : 30,
+        standardHeaders: true,
+        legacyHeaders: false,
+        message: { message: 'Too many share access attempts, please try again later.' }
+    });
 
     app.use('/api/auth', authLimiter, authRoutes);
     app.use('/api/v1/doctor', doctorRoutes);
@@ -46,11 +58,16 @@ function createApp() {
     app.use('/api/v1/pharmacist', pharmacistRoutes);
     app.use('/api/v1/pathologist', pathologistRoutes);
     app.use('/api/v1/admin', adminRoutes);
+    app.use('/api/v1/vault', vaultRoutes);
+    app.use('/api/v1/consents', consentRoutes);
+    app.use('/api/v1/shares', patientShareRouter);
+    app.use('/api/v1/audit', auditRoutes);
 
     app.use('/api/abdm', abdmRoutes);
     app.use('/v0.5', abdmRoutes);
     app.use('/mock-gateway', mockAbdmGateway);
     app.use('/api/public', publicRoutes);
+    app.use('/api/share', shareUnlockLimiter, publicShareRouter);
     app.use('/api/test', testRoutes);
     app.use('/api/agora', agoraRoutes);
 

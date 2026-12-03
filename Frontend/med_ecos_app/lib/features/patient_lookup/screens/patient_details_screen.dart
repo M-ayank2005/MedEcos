@@ -9,6 +9,7 @@ import '../../billing/screens/pharmacist_billing_screen.dart';
 import '../../../core/utils/medicine_utils.dart';
 import 'package:intl/intl.dart';
 import '../../../core/widgets/medecos_loader.dart';
+import '../../sharing/services/consent_share_service.dart';
 
 class PatientDetailsScreen extends StatefulWidget {
   final String patientId;
@@ -24,6 +25,8 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> {
   Patient? _patient;
   List<dynamic> _prescriptions = [];
   bool _loading = true;
+  bool _consentRequired = false;
+  bool _requestingConsent = false;
 
   @override
   void initState() {
@@ -46,12 +49,42 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> {
       }
     }
 
-    final prescriptionsFromServer = await ApiService().fetchAllPrescriptionsForPatient(widget.patientId);
+    List<dynamic> prescriptionsFromServer = [];
+    bool consentRequired = false;
+    try {
+      prescriptionsFromServer = await ApiService().fetchAllPrescriptionsForPatient(widget.patientId);
+    } on ConsentRequiredException catch (_) {
+      consentRequired = true;
+    }
 
-    setState(() {
-      _prescriptions = prescriptionsFromServer;
-      _loading = false;
-    });
+    if (mounted) {
+      setState(() {
+        _prescriptions = prescriptionsFromServer;
+        _consentRequired = consentRequired;
+        _loading = false;
+      });
+    }
+  }
+
+  Future<void> _requestConsent() async {
+    setState(() => _requestingConsent = true);
+    try {
+      await ConsentShareService().requestConsent(
+        patientIdentifier: widget.patientId,
+        purpose: 'Consultation & medical history review',
+      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Consent request sent to patient. Once approved, tap refresh.')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+      }
+    } finally {
+      if (mounted) setState(() => _requestingConsent = false);
+    }
   }
 
   @override
@@ -155,6 +188,57 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> {
             ),
 
             const SizedBox(height: 32),
+            if (_consentRequired) ...[
+              Card(
+                color: Colors.amber.shade50,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(16),
+                  side: BorderSide(color: Colors.amber.shade300),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.all(20),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Icon(Icons.lock_clock, color: Colors.amber.shade800),
+                          const SizedBox(width: 10),
+                          const Expanded(
+                            child: Text(
+                              'Patient Consent Required',
+                              style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      const Text(
+                        'MedEcos enforces time-limited, patient-approved consent before displaying historical prescriptions and Health Vault documents.',
+                        style: TextStyle(fontSize: 13),
+                      ),
+                      const SizedBox(height: 14),
+                      Row(
+                        children: [
+                          ElevatedButton.icon(
+                            onPressed: _requestingConsent ? null : _requestConsent,
+                            icon: const Icon(Icons.send),
+                            label: Text(_requestingConsent ? 'Sending...' : 'Request Consent'),
+                          ),
+                          const SizedBox(width: 12),
+                          OutlinedButton.icon(
+                            onPressed: _loadData,
+                            icon: const Icon(Icons.refresh),
+                            label: const Text('Refresh Status'),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 24),
+            ],
             Text("Active Medicines", style: Theme.of(context).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.bold, color: Colors.green)),
             const SizedBox(height: 16),
             ..._buildMedicineList(true),

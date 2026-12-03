@@ -43,6 +43,7 @@ class Sidebar extends StatelessWidget {
         _NavItem(icon: Icons.history, label: "History", isSelected: selectedIndex == 3, onTap: () => onItemSelected(3), rolePrimary: rolePrimary, roleLight: roleLight, isCollapsed: isDesktop && isCollapsed),
         _NavItem(icon: Icons.science, label: "Lab Orders", isSelected: selectedIndex == 4, onTap: () => onItemSelected(4), rolePrimary: rolePrimary, roleLight: roleLight, isCollapsed: isDesktop && isCollapsed),
         _NavItem(icon: Icons.folder, label: "Health Vault", isSelected: selectedIndex == 6, onTap: () => onItemSelected(6), rolePrimary: rolePrimary, roleLight: roleLight, isCollapsed: isDesktop && isCollapsed),
+        _NavItem(icon: Icons.verified_user_outlined, label: "Sharing & Audit", isSelected: selectedIndex == 7, onTap: () => onItemSelected(7), rolePrimary: rolePrimary, roleLight: roleLight, isCollapsed: isDesktop && isCollapsed),
       ];
     } else if (userRole == 'Doctor') {
       items = [

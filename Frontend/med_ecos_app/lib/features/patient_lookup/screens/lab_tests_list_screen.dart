@@ -3,6 +3,7 @@ import '../../../../core/theme/app_colors.dart';
 import '../../../../core/services/api_service.dart';
 import '../../../../core/widgets/medecos_loader.dart';
 import '../../../../core/utils/constants.dart';
+import '../../../sharing/services/consent_share_service.dart';
 
 class LabTestsListScreen extends StatefulWidget {
   final String abhaId;
@@ -16,6 +17,8 @@ class _LabTestsListScreenState extends State<LabTestsListScreen> {
   Map<String, dynamic>? _patientData;
   List<dynamic> _tests = [];
   bool _isLoading = true;
+  bool _consentRequired = false;
+  bool _requestingConsent = false;
   String? _error;
 
   @override
@@ -27,6 +30,7 @@ class _LabTestsListScreenState extends State<LabTestsListScreen> {
   Future<void> _fetchLabTests() async {
     setState(() {
       _isLoading = true;
+      _consentRequired = false;
       _error = null;
     });
 
@@ -36,6 +40,14 @@ class _LabTestsListScreenState extends State<LabTestsListScreen> {
         setState(() {
           _patientData = data['patient'];
           _tests = data['tests'] ?? [];
+          _isLoading = false;
+        });
+      }
+    } on ConsentRequiredException catch (e) {
+      if (mounted) {
+        setState(() {
+          _consentRequired = true;
+          _error = e.message;
           _isLoading = false;
         });
       }
@@ -49,6 +61,26 @@ class _LabTestsListScreenState extends State<LabTestsListScreen> {
     }
   }
 
+  Future<void> _requestLabConsent() async {
+    setState(() => _requestingConsent = true);
+    try {
+      await ConsentShareService().requestConsent(
+        patientIdentifier: widget.abhaId,
+        purpose: 'View prescribed lab tests and upload diagnostic reports',
+        scopes: ['LAB_REPORTS', 'PRESCRIPTIONS'],
+      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Lab consent request sent to patient.')),
+        );
+      }
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+    } finally {
+      if (mounted) setState(() => _requestingConsent = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -57,7 +89,39 @@ class _LabTestsListScreenState extends State<LabTestsListScreen> {
       ),
       body: _isLoading
           ? const Center(child: MedEcosLoader())
-          : _error != null
+          : _consentRequired
+              ? Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(Icons.lock_person, size: 64, color: Colors.amber.shade700),
+                        const SizedBox(height: 16),
+                        Text('Patient Consent Required', style: Theme.of(context).textTheme.headlineSmall),
+                        const SizedBox(height: 8),
+                        Text(
+                          _error ?? 'Patient approval is required to access ordered lab tests.',
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(color: AppColors.textSecondary),
+                        ),
+                        const SizedBox(height: 20),
+                        ElevatedButton.icon(
+                          onPressed: _requestingConsent ? null : _requestLabConsent,
+                          icon: const Icon(Icons.send),
+                          label: Text(_requestingConsent ? 'Sending...' : 'Request Lab Consent'),
+                        ),
+                        const SizedBox(height: 10),
+                        TextButton.icon(
+                          onPressed: _fetchLabTests,
+                          icon: const Icon(Icons.refresh),
+                          label: const Text('Check Approval Status'),
+                        ),
+                      ],
+                    ),
+                  ),
+                )
+              : _error != null
               ? Center(
                   child: Column(
                     mainAxisAlignment: MainAxisAlignment.center,

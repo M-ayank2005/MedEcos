@@ -6,6 +6,8 @@ const User = require('../models/User');
 const Appointment = require('../models/Appointment');
 const abhaController = require('../controllers/abhaController');
 const { resolvePatient, buildPatientRecordFilter } = require('../utils/patientResolver');
+const { findActiveGrant } = require('../services/consentService');
+const { logAuditEvent } = require('../services/auditService');
 
 const crypto = require('crypto');
 
@@ -68,6 +70,20 @@ router.post('/prescriptions', protect, authorize('Doctor'), async (req, res) => 
             await appointment.save();
         }
 
+        if (resolvedPatient) {
+            await logAuditEvent({
+                req,
+                patientId: resolvedPatient._id,
+                actorId: req.user._id,
+                actorRole: 'Doctor',
+                actorName: req.user.username || 'Doctor',
+                action: 'PRESCRIPTION_CREATED',
+                resourceType: 'Prescription',
+                resourceId: prescription._id,
+                metadata: { diagnosis }
+            });
+        }
+
         res.status(201).json(prescription);
     } catch (error) {
         console.error(error);
@@ -75,14 +91,28 @@ router.post('/prescriptions', protect, authorize('Doctor'), async (req, res) => 
     }
 });
 
-// Search Patient by ABHA or User ID
+// Search Patient by ABHA or User ID (returns identity + consent status; clinical history requires ConsentGrant)
 router.get('/patients/:abhaId', protect, authorize('Doctor'), async (req, res) => {
     try {
         const patient = await resolvePatient(req.params.abhaId);
         if (!patient) {
             return res.status(404).json({ message: 'Patient not found' });
         }
-        res.json(patient);
+        const activeGrant = await findActiveGrant({
+            patientId: patient._id,
+            granteeId: req.user._id,
+            requiredScope: 'PRESCRIPTIONS'
+        });
+        res.json({
+            _id: patient._id,
+            username: patient.username,
+            abhaId: patient.abhaId,
+            age: patient.age,
+            gender: patient.gender,
+            bloodGroup: patient.bloodGroup,
+            consentActive: Boolean(activeGrant),
+            consentExpiresAt: activeGrant ? activeGrant.expiresAt : null
+        });
     } catch (error) {
         console.error(error);
         res.status(500).json({ message: 'Server error' });
@@ -91,12 +121,51 @@ router.get('/patients/:abhaId', protect, authorize('Doctor'), async (req, res) =
 
 // Register Patient via ABHA OTP
 router.post('/patients/abha-register', protect, authorize('Doctor'), abhaController.registerPatientViaAbha);
-// Get Patient Prescriptions
+// Get Patient Prescriptions (Consent-enforced)
 router.get('/prescriptions/:abhaId', protect, authorize('Doctor'), async (req, res) => {
     try {
         const patient = await resolvePatient(req.params.abhaId);
-        const filter = patient ? buildPatientRecordFilter(patient) : { abhaId: req.params.abhaId };
+        if (!patient) {
+            return res.status(404).json({ message: 'Patient not found' });
+        }
+
+        const activeGrant = await findActiveGrant({
+            patientId: patient._id,
+            granteeId: req.user._id,
+            requiredScope: 'PRESCRIPTIONS'
+        });
+
+        if (!activeGrant) {
+            return res.status(403).json({
+                consentRequired: true,
+                message: 'Active patient consent is required to view this patient\'s medical history.',
+                patient: {
+                    _id: patient._id,
+                    username: patient.username,
+                    abhaId: patient.abhaId
+                }
+            });
+        }
+
+        const filter = buildPatientRecordFilter(patient);
+        if (activeGrant.allowedPrescriptionIds && activeGrant.allowedPrescriptionIds.length > 0) {
+            filter._id = { $in: activeGrant.allowedPrescriptionIds };
+        }
         const prescriptions = await Prescription.find(filter).sort({ date: -1 });
+
+        await logAuditEvent({
+            req,
+            patientId: patient._id,
+            actorId: req.user._id,
+            actorRole: 'Doctor',
+            actorName: req.user.username || 'Doctor',
+            action: 'PRESCRIPTION_VIEWED',
+            resourceType: 'PatientProfile',
+            resourceId: patient._id,
+            consentGrantId: activeGrant._id,
+            metadata: { count: prescriptions.length }
+        });
+
         res.json(prescriptions);
     } catch (error) {
         console.error(error);
