@@ -7,3 +7,4 @@ build/
 *.jks
 *.keystore
 *keystore*.txt
+.local_db/
