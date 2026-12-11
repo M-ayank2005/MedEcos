@@ -6,6 +6,7 @@
   "scripts": {
     "start": "node src/server.js",
     "dev": "nodemon src/server.js",
+    "seed": "node src/seed.js",
     "test": "jest --runInBand --forceExit",
     "test:legacy": "node tests/verify_auth.js && node tests/verify_signature.js"
   },

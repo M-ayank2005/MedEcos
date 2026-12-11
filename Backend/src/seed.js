@@ -14,370 +14,804 @@ const LabTestOrder = require('./models/LabTestOrder');
 const MedicineHistory = require('./models/MedicineHistory');
 const Bill = require('./models/Bill');
 const Otp = require('./models/Otp');
+const ConsentGrant = require('./models/ConsentGrant');
+const HealthFolder = require('./models/HealthFolder');
+const HealthDocument = require('./models/HealthDocument');
+const ShareLink = require('./models/ShareLink');
+const AuditLog = require('./models/AuditLog');
+const RefreshToken = require('./models/RefreshToken');
+const { ensureDefaultFolders, syncLabReportToVault } = require('./services/vaultService');
 
 dotenv.config();
 
-// Helper for digital signature
+// Helper for digital signature (matches doctorRoutes.js)
 const generateKeys = () => crypto.generateKeyPairSync('rsa', {
     modulusLength: 2048,
     publicKeyEncoding: { type: 'spki', format: 'pem' },
     privateKeyEncoding: { type: 'pkcs8', format: 'pem' }
 });
 
-const signPayload = (payload, privateKey) => {
+const signPrescription = ({ abhaId, diagnosis, medicines, labTests }, privateKey) => {
+    const signaturePayload = JSON.stringify({ abhaId, diagnosis, medicines, labTests });
     const sign = crypto.createSign('SHA256');
-    sign.update(JSON.stringify(payload));
+    sign.update(signaturePayload);
     sign.end();
-    return sign.sign(privateKey, 'base64');
+    return {
+        signaturePayload,
+        digitalSignature: sign.sign(privateKey, 'base64')
+    };
 };
 
-const seedDatabase = async () => {
-    try {
-        await mongoose.connect(process.env.MONGO_URI);
+const seedDatabase = async (mongoUri = process.env.MONGO_URI) => {
+    if (!mongoUri) {
+        throw new Error('MONGO_URI is required to run the seed script.');
+    }
+
+    const shouldManageConnection = mongoose.connection.readyState === 0;
+    if (shouldManageConnection) {
+        await mongoose.connect(mongoUri);
         console.log('MongoDB Connected for Seeding...');
+    }
 
-        // Clear all existing data
-        await User.deleteMany({});
-        await Medicine.deleteMany({});
-        await Prescription.deleteMany({});
-        await Appointment.deleteMany({});
-        await MockABDMUser.deleteMany({});
-        await Inventory.deleteMany({});
-        await LabTestOrder.deleteMany({});
-        await MedicineHistory.deleteMany({});
-        await Bill.deleteMany({});
-        await Otp.deleteMany({});
-        console.log('Cleared existing data.');
+    // Clear all existing data cleanly
+    await Promise.all([
+        User.deleteMany({}),
+        Medicine.deleteMany({}),
+        Prescription.deleteMany({}),
+        Appointment.deleteMany({}),
+        MockABDMUser.deleteMany({}),
+        Inventory.deleteMany({}),
+        LabTestOrder.deleteMany({}),
+        MedicineHistory.deleteMany({}),
+        Bill.deleteMany({}),
+        Otp.deleteMany({}),
+        ConsentGrant.deleteMany({}),
+        HealthFolder.deleteMany({}),
+        HealthDocument.deleteMany({}),
+        ShareLink.deleteMany({}),
+        AuditLog.deleteMany({}),
+        RefreshToken.deleteMany({})
+    ]);
+    console.log('Cleared existing data.');
 
-        // ---------------------------------------------------------
-        // 1. Mock ABDM Database
-        // ---------------------------------------------------------
-        const abdmUsers = await MockABDMUser.insertMany([
-            { abhaId: '9999-8888-7777-6666', name: 'Abhinav Sharma', age: 34, gender: 'Male', mobileNumber: '9876543210' },
-            { abhaId: '5555-4444-3333-2222', name: 'Kavya Reddy', age: 28, gender: 'Female', mobileNumber: '8765432109' },
-            { abhaId: '1111-2222-3333-4444', name: 'Rohan Gupta', age: 45, gender: 'Male', mobileNumber: '7654321098' }
-        ]);
-        console.log('Seeded Mock ABDM Users.');
+    // ---------------------------------------------------------
+    // 1. Mock ABDM Database (Lucknow / Gomti Nagar Residents)
+    // ---------------------------------------------------------
+    await MockABDMUser.insertMany([
+        { abhaId: '9999-8888-7777-6666', name: 'Mayank Mishra', age: 21, gender: 'Male', mobileNumber: '9839011223' },
+        { abhaId: '5555-4444-3333-2222', name: 'Ananya Srivastava', age: 27, gender: 'Female', mobileNumber: '9839022334' },
+        { abhaId: '1111-2222-3333-4444', name: 'Rohan Tiwari', age: 42, gender: 'Male', mobileNumber: '9839033445' },
+        { abhaId: '2222-3333-4444-5555', name: 'Sneha Pandey', age: 31, gender: 'Female', mobileNumber: '9839044556' },
+        { abhaId: '3333-4444-5555-6666', name: 'Arjun Singh', age: 55, gender: 'Male', mobileNumber: '9839055667' }
+    ]);
+    console.log('Seeded 5 Mock ABDM Users.');
 
-        const salt = await bcrypt.genSalt(10);
-        const defaultPassword = await bcrypt.hash('password123', salt);
-        const adminPassword = await bcrypt.hash('Admin@123', salt);
+    const salt = await bcrypt.genSalt(10);
+    const defaultPassword = await bcrypt.hash('password123', salt);
+    const adminPassword = await bcrypt.hash('Admin@123', salt);
 
-        // ---------------------------------------------------------
-        // 2. Users (Doctors, Patient, Pharmacist, Pathologist) in Hyderabad (near 17.454389, 78.392028)
-        // ---------------------------------------------------------
-        
-        // Admin User
-        const adminUser = await User.create({
-            username: 'System Admin',
-            email: 'admin@medecos.com',
-            password: adminPassword,
-            role: 'Admin',
-            isVerified: true,
-            aiVerification: { status: 'not_required' },
-            humanVerification: { status: 'not_required' }
-        });
+    // ---------------------------------------------------------
+    // 2. Admin Account
+    // ---------------------------------------------------------
+    await User.create({
+        username: 'System Admin',
+        email: 'admin@medecos.com',
+        password: adminPassword,
+        role: 'Admin',
+        isVerified: true,
+        aiVerification: { status: 'not_required' },
+        humanVerification: { status: 'not_required' }
+    });
 
-        // Doctor 1
-        const doc1Keys = generateKeys();
-        const doctor1 = await User.create({
-            username: 'Dr. K. Rao',
-            email: 'dr.rao@gmail.com',
-            password: defaultPassword,
-            role: 'Doctor',
-            isVerified: true,
-            aiVerification: { status: 'verified', confidenceScore: 98, documentTypeDetected: 'Medical Practice License', notes: 'Pre-verified existing practitioner during seeding.' },
-            humanVerification: { status: 'verified', verifiedBy: 'System Admin', notes: 'Pre-verified existing practitioner.' },
-            publicKey: doc1Keys.publicKey,
-            privateKey: doc1Keys.privateKey,
+    // ---------------------------------------------------------
+    // 3. Doctors (5 Verified + 1 Pending in Gomti Nagar, Lucknow)
+    // ---------------------------------------------------------
+    const doctorConfigs = [
+        {
+            username: 'Dr. Aarav Verma',
+            email: 'dr.aarav@medecos.in',
             speciality: 'General Physician',
-            address: 'AIG Hospitals, Gachibowli, Hyderabad',
-            hospital: 'AIG Hospitals',
-            imageInitials: 'KR',
-            location: { lat: 17.4435, lng: 78.3653 }, // Gachibowli
-            experienceYears: 15,
+            hospital: 'Ram Manohar Lohia Hospital, Gomti Nagar',
+            address: 'Vibhuti Khand, Gomti Nagar, Lucknow, UP 226010',
+            imageInitials: 'AV',
+            location: { lat: 26.8626, lng: 81.0038 },
+            experienceYears: 14,
+            consultationFee: 500,
+            rating: 4.9,
+            reviewCount: 418,
+            mobileNumber: '9415011001'
+        },
+        {
+            username: 'Dr. Priya Mishra',
+            email: 'dr.priya@medecos.in',
+            speciality: 'Cardiologist',
+            hospital: 'Sahara Hospital, Viraj Khand',
+            address: 'Viraj Khand, Gomti Nagar, Lucknow, UP 226010',
+            imageInitials: 'PM',
+            location: { lat: 26.8529, lng: 81.0226 },
+            experienceYears: 12,
+            consultationFee: 900,
+            rating: 4.8,
+            reviewCount: 276,
+            mobileNumber: '9415011002'
+        },
+        {
+            username: 'Dr. Siddharth Shukla',
+            email: 'dr.siddharth@medecos.in',
+            speciality: 'Orthopedic Surgeon',
+            hospital: 'Chandan Hospital, Vijayant Khand',
+            address: 'Vijayant Khand, Gomti Nagar, Lucknow, UP 226010',
+            imageInitials: 'SS',
+            location: { lat: 26.8708, lng: 81.0117 },
+            experienceYears: 11,
+            consultationFee: 700,
+            rating: 4.7,
+            reviewCount: 194,
+            mobileNumber: '9415011003'
+        },
+        {
+            username: 'Dr. Nidhi Tiwari',
+            email: 'dr.nidhi@medecos.in',
+            speciality: 'Dermatologist',
+            hospital: 'Gomti Skin & Wellness Clinic',
+            address: 'Patrakarpuram, Vivek Khand, Gomti Nagar, Lucknow, UP 226010',
+            imageInitials: 'NT',
+            location: { lat: 26.8548, lng: 80.9992 },
+            experienceYears: 8,
             consultationFee: 600,
             rating: 4.8,
-            reviewCount: 312
-        });
+            reviewCount: 163,
+            mobileNumber: '9415011004'
+        },
+        {
+            username: 'Dr. Vivek Saxena',
+            email: 'dr.vivek@medecos.in',
+            speciality: 'Pediatrician',
+            hospital: 'Vineet Khand Child Care Center',
+            address: 'Vineet Khand 2, Gomti Nagar, Lucknow, UP 226010',
+            imageInitials: 'VS',
+            location: { lat: 26.8468, lng: 81.0155 },
+            experienceYears: 9,
+            consultationFee: 550,
+            rating: 4.6,
+            reviewCount: 142,
+            mobileNumber: '9415011005'
+        }
+    ];
 
-        // Doctor 2
-        const doc2Keys = generateKeys();
-        const doctor2 = await User.create({
-            username: 'Dr. Ananya Reddy',
-            email: 'dr.ananya@gmail.com',
+    const doctors = [];
+    for (const cfg of doctorConfigs) {
+        const keys = generateKeys();
+        const doc = await User.create({
+            ...cfg,
             password: defaultPassword,
             role: 'Doctor',
             isVerified: true,
-            aiVerification: { status: 'verified', confidenceScore: 96, documentTypeDetected: 'Medical Practice License', notes: 'Pre-verified existing practitioner during seeding.' },
-            humanVerification: { status: 'verified', verifiedBy: 'System Admin', notes: 'Pre-verified existing practitioner.' },
-            publicKey: doc2Keys.publicKey,
-            privateKey: doc2Keys.privateKey,
-            speciality: 'Cardiologist',
-            address: 'Medicover Hospitals, HITEC City, Hyderabad',
-            hospital: 'Medicover Hospitals',
-            imageInitials: 'AR',
-            location: { lat: 17.4475, lng: 78.3756 }, // HITEC City
-            experienceYears: 10,
-            consultationFee: 800,
-            rating: 4.9,
-            reviewCount: 150
+            isAvailable: true,
+            aiVerification: {
+                status: 'verified',
+                confidenceScore: 97,
+                documentTypeDetected: 'Medical Council Registration License',
+                extractedRegistrationNumber: `UPMC-${Math.floor(10000 + Math.random() * 89999)}`,
+                extractedName: cfg.username,
+                notes: 'Verified UP Medical Council registration certificate.'
+            },
+            humanVerification: {
+                status: 'verified',
+                verifiedBy: 'System Admin',
+                notes: 'Verified during Lucknow Gomti Nagar seeding.'
+            },
+            publicKey: keys.publicKey,
+            privateKey: keys.privateKey
         });
+        doctors.push(doc);
+    }
 
-        // Pathologist (Lab)
-        const pathologist = await User.create({
-            username: 'Apollo Diagnostics - Madhapur',
-            email: 'apollo.lab@gmail.com',
+    // 1 Pending Doctor for Admin Verification Queue demo
+    const pendingDocKeys = generateKeys();
+    await User.create({
+        username: 'Dr. Ritu Kapoor',
+        email: 'dr.ritu.pending@medecos.in',
+        password: defaultPassword,
+        role: 'Doctor',
+        isVerified: false,
+        speciality: 'Neurologist',
+        hospital: 'Vishal Khand Neuro Center',
+        address: 'Vishal Khand 3, Gomti Nagar, Lucknow, UP 226010',
+        imageInitials: 'RK',
+        location: { lat: 26.8578, lng: 80.9924 },
+        experienceYears: 7,
+        consultationFee: 850,
+        aiVerification: {
+            status: 'verified',
+            confidenceScore: 93,
+            documentTypeDetected: 'Medical Council Registration License',
+            extractedRegistrationNumber: 'UPMC-78412',
+            extractedName: 'Dr. Ritu Kapoor',
+            notes: 'AI verified valid UP Medical Council registration; awaiting final Admin review.'
+        },
+        humanVerification: { status: 'pending' },
+        publicKey: pendingDocKeys.publicKey,
+        privateKey: pendingDocKeys.privateKey
+    });
+
+    // ---------------------------------------------------------
+    // 4. Pathologists / Diagnostic Labs (4 Verified in Gomti Nagar)
+    // ---------------------------------------------------------
+    const pathologistConfigs = [
+        {
+            username: 'Charak Diagnostics - Vibhuti Khand',
+            email: 'lab.charak@medecos.in',
+            address: 'TC-12, Vibhuti Khand, Gomti Nagar, Lucknow, UP 226010',
+            location: { lat: 26.8614, lng: 81.0062 },
+            mobileNumber: '9415022001',
+            labTestsProvided: ['Complete Blood Count (CBC)', 'Lipid Profile', 'Thyroid Profile (T3, T4, TSH)', 'HbA1c', 'Liver Function Test (LFT)']
+        },
+        {
+            username: 'SRL Diagnostics - Patrakarpuram',
+            email: 'lab.srl@medecos.in',
+            address: 'Patrakarpuram Crossing, Vivek Khand, Gomti Nagar, Lucknow, UP 226010',
+            location: { lat: 26.8536, lng: 80.9985 },
+            mobileNumber: '9415022002',
+            labTestsProvided: ['Complete Blood Count (CBC)', 'HbA1c', 'Kidney Function Test (KFT)', 'Vitamin D3', 'Dengue NS1 Antigen']
+        },
+        {
+            username: 'Dr. Lal PathLabs - Vijayant Khand',
+            email: 'lab.lal@medecos.in',
+            address: 'Vijayant Khand, Near Kathauta Chauraha, Gomti Nagar, Lucknow, UP 226010',
+            location: { lat: 26.8682, lng: 81.0094 },
+            mobileNumber: '9415022003',
+            labTestsProvided: ['Complete Blood Count (CBC)', 'Lipid Profile', 'HbA1c', 'ECG', 'Urine Routine']
+        },
+        {
+            username: 'Metro PathCare - Vineet Khand',
+            email: 'lab.metro@medecos.in',
+            address: 'Vineet Khand 6, Near Husariya Crossing, Gomti Nagar, Lucknow, UP 226010',
+            location: { lat: 26.8482, lng: 81.0132 },
+            mobileNumber: '9415022004',
+            labTestsProvided: ['Complete Blood Count (CBC)', 'Thyroid Profile (T3, T4, TSH)', 'Liver Function Test (LFT)', 'Iron Studies']
+        }
+    ];
+
+    const pathologists = [];
+    for (const cfg of pathologistConfigs) {
+        const lab = await User.create({
+            ...cfg,
             password: defaultPassword,
             role: 'Pathologist',
             isVerified: true,
-            aiVerification: { status: 'verified', confidenceScore: 99, documentTypeDetected: 'Lab Accreditation Certificate', notes: 'Pre-verified diagnostic facility during seeding.' },
-            humanVerification: { status: 'verified', verifiedBy: 'System Admin', notes: 'Pre-verified lab facility.' },
-            address: 'Madhapur Main Road, Hyderabad',
-            location: { lat: 17.4560, lng: 78.3910 }, // Near requested coord
-            labTestsProvided: ['Complete Blood Count (CBC)', 'Lipid Profile', 'Thyroid Profile (T3, T4, TSH)', 'HbA1c', 'Liver Function Test (LFT)'],
+            isAvailable: true,
+            aiVerification: {
+                status: 'verified',
+                confidenceScore: 98,
+                documentTypeDetected: 'NABL Diagnostic Lab Accreditation',
+                extractedName: cfg.username,
+                notes: 'Verified NABL accredited pathology facility.'
+            },
+            humanVerification: {
+                status: 'verified',
+                verifiedBy: 'System Admin',
+                notes: 'Verified during Lucknow Gomti Nagar seeding.'
+            }
         });
+        pathologists.push(lab);
+    }
 
-        // Pharmacist
-        const pharmacist = await User.create({
-            username: 'MedPlus Pharmacy Madhapur',
-            email: 'medplus.madhapur@gmail.com',
+    // ---------------------------------------------------------
+    // 5. Pharmacists / Medical Stores (4 Verified in Gomti Nagar)
+    // ---------------------------------------------------------
+    const pharmacistConfigs = [
+        {
+            username: 'Apollo Pharmacy - Patrakarpuram',
+            email: 'pharma.apollo@medecos.in',
+            address: 'Shop 4, Patrakarpuram Market, Gomti Nagar, Lucknow, UP 226010',
+            location: { lat: 26.8542, lng: 80.9980 },
+            mobileNumber: '9415033001'
+        },
+        {
+            username: 'MedPlus Pharmacy - Vibhuti Khand',
+            email: 'pharma.medplus@medecos.in',
+            address: 'TC-15, Cyber Heights, Vibhuti Khand, Gomti Nagar, Lucknow, UP 226010',
+            location: { lat: 26.8632, lng: 81.0054 },
+            mobileNumber: '9415033002'
+        },
+        {
+            username: 'Wellness Medicos - Vikas Khand',
+            email: 'pharma.wellness@medecos.in',
+            address: '1/42 Vikas Khand, Gomti Nagar, Lucknow, UP 226010',
+            location: { lat: 26.8588, lng: 80.9960 },
+            mobileNumber: '9415033003'
+        },
+        {
+            username: 'Sanjeevani Chemist - Gomti Nagar Ext',
+            email: 'pharma.sanjeevani@medecos.in',
+            address: 'Sector 4, Shaheed Path, Gomti Nagar Extension, Lucknow, UP 226010',
+            location: { lat: 26.8355, lng: 81.0124 },
+            mobileNumber: '9415033004'
+        }
+    ];
+
+    const pharmacists = [];
+    for (const cfg of pharmacistConfigs) {
+        const ph = await User.create({
+            ...cfg,
             password: defaultPassword,
             role: 'Pharmacist',
             isVerified: true,
-            aiVerification: { status: 'verified', confidenceScore: 97, documentTypeDetected: 'Pharmacy Council License', notes: 'Pre-verified pharmacy during seeding.' },
-            humanVerification: { status: 'verified', verifiedBy: 'System Admin', notes: 'Pre-verified pharmacy.' },
-            address: 'Ayyappa Society, Madhapur, Hyderabad',
-            location: { lat: 17.4530, lng: 78.3930 }, // Near requested coord
-        });
-
-        // Patient 1 (from MockABDM)
-        const patient1 = await User.create({
-            username: 'Abhinav Sharma',
-            email: 'abhinav@gmail.com',
-            password: defaultPassword,
-            role: 'Patient',
-            abhaId: '9999-8888-7777-6666',
-            age: 34,
-            gender: 'Male',
-            address: 'Kavuri Hills, Madhapur, Hyderabad',
-            location: { lat: 17.4399, lng: 78.3976 }
-        });
-
-        // Patient 2 (from MockABDM)
-        const patient2 = await User.create({
-            username: 'Kavya Reddy',
-            email: 'kavya@gmail.com',
-            password: defaultPassword,
-            role: 'Patient',
-            abhaId: '5555-4444-3333-2222',
-            age: 28,
-            gender: 'Female',
-            address: 'Jubilee Hills, Hyderabad',
-            location: { lat: 17.4325, lng: 78.4070 }
-        });
-
-        console.log('Seeded Users (Doctors, Pathologist, Pharmacist, Patients).');
-
-        // ---------------------------------------------------------
-        // 3. Appointments
-        // ---------------------------------------------------------
-        const today = new Date();
-        const yesterday = new Date(today.getTime() - 86400000);
-        const tomorrow = new Date(today.getTime() + 86400000);
-        const nextWeek = new Date(today.getTime() + 7 * 86400000);
-
-        await Appointment.insertMany([
-            { doctorId: doctor1._id, abhaId: patient1.abhaId, patientName: patient1.username, date: yesterday, status: 'Completed' },
-            { doctorId: doctor1._id, abhaId: patient2.abhaId, patientName: patient2.username, date: today, status: 'Confirmed' },
-            { doctorId: doctor2._id, abhaId: patient1.abhaId, patientName: patient1.username, date: tomorrow, status: 'Pending' },
-            { doctorId: doctor2._id, abhaId: patient2.abhaId, patientName: patient2.username, date: nextWeek, status: 'RescheduleRequested', rescheduleDate: new Date(nextWeek.getTime() + 3600000), rescheduleNotes: 'Doctor is in surgery, can we meet an hour later?' }
-        ]);
-        console.log('Seeded Appointments.');
-
-        // ---------------------------------------------------------
-        // 4. Medicines (Global List)
-        // ---------------------------------------------------------
-        const meds = await Medicine.insertMany([
-            { name: 'Paracetamol 500mg', chemicalFormula: 'C8H9NO2', doctorOnly: false },
-            { name: 'Amoxicillin 500mg', chemicalFormula: 'C16H19N3O5S', doctorOnly: true },
-            { name: 'Atorvastatin 20mg', chemicalFormula: 'C33H35FN2O5', doctorOnly: true },
-            { name: 'Metformin 500mg', chemicalFormula: 'C4H11N5', doctorOnly: true },
-            { name: 'Vitamin C 1000mg', chemicalFormula: 'C6H8O6', doctorOnly: false },
-            { name: 'Cetirizine 10mg', chemicalFormula: 'C21H25ClN2O3', doctorOnly: false },
-            { name: 'Ibuprofen 400mg', chemicalFormula: 'C13H18O2', doctorOnly: false },
-            { name: 'Azithromycin 500mg', chemicalFormula: 'C38H72N2O12', doctorOnly: true },
-            { name: 'Omeprazole 20mg', chemicalFormula: 'C17H19N3O3S', doctorOnly: false },
-            { name: 'Amlodipine 5mg', chemicalFormula: 'C20H25ClN2O5', doctorOnly: true }
-        ]);
-        console.log('Seeded Medicines.');
-
-        // ---------------------------------------------------------
-        // 5. Inventories (Pharmacist)
-        // ---------------------------------------------------------
-        const inventories = meds.map(med => ({
-            pharmacistId: pharmacist._id,
-            medicineName: med.name,
-            quantity: Math.floor(Math.random() * 200) + 50,
-            price: Math.floor(Math.random() * 500) + 50
-        }));
-        await Inventory.insertMany(inventories);
-        console.log('Seeded Inventories.');
-
-        // ---------------------------------------------------------
-        // 6. Prescriptions (Digitally Signed)
-        // ---------------------------------------------------------
-        // Prescription 1: Abhinav (General)
-        const p1Payload = {
-            abhaId: patient1.abhaId,
-            diagnosis: 'Viral Fever & Body Ache',
-            medicines: [
-                { name: 'Paracetamol 500mg', frequency: '1-0-0-1', duration: '5 days' },
-                { name: 'Vitamin C 1000mg', frequency: '1-0-0-0', duration: '10 days' }
-            ],
-            labTests: ['Complete Blood Count (CBC)']
-        };
-        const rx1 = await Prescription.create({
-            abhaId: patient1.abhaId,
-            patientName: patient1.username,
-            patientAge: patient1.age,
-            patientGender: patient1.gender,
-            doctorId: doctor1._id,
-            doctorName: doctor1.username,
-            diagnosis: p1Payload.diagnosis,
-            medicines: p1Payload.medicines,
-            labTests: p1Payload.labTests,
-            digitalSignature: signPayload(p1Payload, doctor1.privateKey),
-            date: yesterday
-        });
-
-        // Prescription 2: Kavya (Cardio)
-        const p2Payload = {
-            abhaId: patient2.abhaId,
-            diagnosis: 'Hypertension & Hyperlipidemia',
-            medicines: [
-                { name: 'Atorvastatin 20mg', frequency: '0-0-0-1', duration: '30 days' },
-                { name: 'Amlodipine 5mg', frequency: '1-0-0-0', duration: '30 days' }
-            ],
-            labTests: ['Lipid Profile']
-        };
-        const rx2 = await Prescription.create({
-            abhaId: patient2.abhaId,
-            patientName: patient2.username,
-            patientAge: patient2.age,
-            patientGender: patient2.gender,
-            doctorId: doctor2._id,
-            doctorName: doctor2.username,
-            diagnosis: p2Payload.diagnosis,
-            medicines: p2Payload.medicines,
-            labTests: p2Payload.labTests,
-            digitalSignature: signPayload(p2Payload, doctor2.privateKey),
-            date: today
-        });
-        
-        // Prescription 3: Abhinav (Infection)
-        const p3Payload = {
-            abhaId: patient1.abhaId,
-            diagnosis: 'Respiratory Tract Infection',
-            medicines: [
-                { name: 'Amoxicillin 500mg', frequency: '1-1-0-1', duration: '7 days' },
-                { name: 'Cetirizine 10mg', frequency: '0-0-0-1', duration: '5 days' }
-            ],
-            labTests: []
-        };
-        const rx3 = await Prescription.create({
-            abhaId: patient1.abhaId,
-            patientName: patient1.username,
-            patientAge: patient1.age,
-            patientGender: patient1.gender,
-            doctorId: doctor1._id,
-            doctorName: doctor1.username,
-            diagnosis: p3Payload.diagnosis,
-            medicines: p3Payload.medicines,
-            labTests: p3Payload.labTests,
-            digitalSignature: signPayload(p3Payload, doctor1.privateKey),
-            date: new Date(today.getTime() - 5 * 86400000)
-        });
-
-        console.log('Seeded Prescriptions.');
-
-        // ---------------------------------------------------------
-        // 7. LabTestOrders
-        // ---------------------------------------------------------
-        // Order 1: Completed PDF Report (Mock base64)
-        const samplePdfBase64 = "JVBERi0xLjQKJcOkw7zDtsOfCjIgMCBvYmoKPDwvTGVuZ3RoIDMgMCBSL0ZpbHRlci9GbGF0ZURlY29kZT4+CnN0cmVhbQp4nDPQM1Qo5ypUMFAwALJMLY2UjDUMlXw8nDyFDFRMDA0MTAyUgDwFc70UBQslE6B4sJOvkLmeQkBRaohfUDBQSC3KTE0sLknMKwaaZQzXAhTwyU9MyUksLgYaxgoA10AW1gplbmRzdHJlYW0KZW5kb2JqCgozIDAgb2JqCjg3CmVuZG9iagoKMSAwIG9iago8PC9UeXBlL1BhZ2UvTWVkaWFCb3hbMCAwIDU5NSA4NDJdL1BhcmVudCA0IDAgUi9SZXNvdXJjZXM8PC9Gb250PDwvRjEgNSAwIFI+Pj4+L0NvbnRlbnRzIDIgMCBSPj4KZW5kb2JqCgo0IDAgb2JqCjw8L1R5cGUvUGFnZXMvQ291bnQgMS9LaWRzWzEgMCBSXT4+CmVuZG9iagoKNSAwIG9iago8PC9UeXBlL0ZvbnQvU3VidHlwZS9UeXBlMS9CYXNlRm9udC9IZWx2ZXRpY2E+PgplbmRvYmoKCjYgMCBvYmoKPDwvVHlwZS9DYXRhbG9nL1BhZ2VzIDQgMCBSPj4KZW5kb2JqCgo3IDAgb2JqCjw8L1Byb2R1Y2VyKEdob3N0c2NyaXB0IDkuNTMpL0NyZWF0aW9uRGF0ZShEOjIwMjQwNjA3MDAwMDAwWik+PgplbmRvYmoKeHJlZgowIDgKMDAwMDAwMDAwMCA2NTUzNSBmIAowMDAwMDAwMTU1IDAwMDAwIG4gCjAwMDAwMDAwMTUgMDAwMDAgbiAKMDAwMDAwMDEzNCAwMDAwMCBuIAowMDAwMDAwMjQ5IDAwMDAwIG4gCjAwMDAwMDAzMDYgMDAwMDAgbiAKMDAwMDAwMDM5NCAwMDAwMCBuIAowMDAwMDAwNDQ0IDAwMDAwIG4gCnRyYWlsZXIKPDwvU2l6ZSA4L1Jvb3QgNiAwIFIvSW5mbyA3IDAgUj4+CnN0YXJ0eHJlZgo1NDIKJSVFT0YK";
-        
-        await LabTestOrder.create({
-            patientId: patient1._id,
-            patientName: patient1.username,
-            pathologistId: pathologist._id,
-            testName: 'Complete Blood Count (CBC)',
-            prescriptionId: rx1._id,
-            status: 'Completed',
-            dateCompleted: today,
-            reportPdf: samplePdfBase64
-        });
-
-        // Order 2: In Progress
-        await LabTestOrder.create({
-            patientId: patient2._id,
-            patientName: patient2.username,
-            pathologistId: pathologist._id,
-            testName: 'Lipid Profile',
-            prescriptionId: rx2._id,
-            status: 'In_Progress'
-        });
-
-        console.log('Seeded LabTestOrders.');
-
-        // ---------------------------------------------------------
-        // 8. MedicineHistory
-        // ---------------------------------------------------------
-        await MedicineHistory.insertMany([
-            {
-                abhaId: patient1.abhaId,
-                patient: patient1._id,
-                medicineId: meds[0]._id, // Paracetamol
-                medicineName: 'Paracetamol 500mg',
-                takenTime: yesterday,
-                status: 'TAKEN'
+            isAvailable: true,
+            aiVerification: {
+                status: 'verified',
+                confidenceScore: 97,
+                documentTypeDetected: 'State Pharmacy Council License',
+                extractedName: cfg.username,
+                notes: 'Verified licensed retail pharmacy.'
             },
-            {
-                abhaId: patient1.abhaId,
-                patient: patient1._id,
-                medicineId: meds[4]._id, // Vitamin C
-                medicineName: 'Vitamin C 1000mg',
-                takenTime: yesterday,
-                status: 'TAKEN'
-            },
-            {
-                abhaId: patient2.abhaId,
-                patient: patient2._id,
-                medicineId: meds[2]._id, // Atorvastatin
-                medicineName: 'Atorvastatin 20mg',
-                takenTime: today,
-                status: 'MISSED'
+            humanVerification: {
+                status: 'verified',
+                verifiedBy: 'System Admin',
+                notes: 'Verified during Lucknow Gomti Nagar seeding.'
             }
-        ]);
-        console.log('Seeded MedicineHistories.');
+        });
+        pharmacists.push(ph);
+    }
 
-        console.log('-------------------------------------------');
-        console.log('SEEDING COMPLETED SUCCESSFULLY!');
-        console.log('-------------------------------------------');
-        console.log('Test Accounts (Password: password123)');
-        console.log('- Doctor: dr.rao@gmail.com (AIG Hospitals)');
-        console.log('- Doctor: dr.ananya@gmail.com (Medicover)');
-        console.log('- Pathologist: apollo.lab@gmail.com');
-        console.log('- Pharmacist: medplus.madhapur@gmail.com');
-        console.log('- Patient: abhinav@gmail.com (ABHA: 9999-8888-7777-6666)');
-        console.log('- Patient: kavya@gmail.com (ABHA: 5555-4444-3333-2222)');
-        console.log('-------------------------------------------');
+    // ---------------------------------------------------------
+    // 6. Patients (5 Verified in Gomti Nagar, Lucknow)
+    // ---------------------------------------------------------
+    const patientConfigs = [
+        {
+            username: 'Mayank Mishra',
+            email: 'patient.mayank@medecos.in',
+            abhaId: '9999-8888-7777-6666',
+            age: 21,
+            gender: 'Male',
+            bloodGroup: 'O+',
+            allergies: ['Penicillin'],
+            mobileNumber: '9839011223',
+            address: 'Vibhuti Khand, Gomti Nagar, Lucknow, UP 226010',
+            location: { lat: 26.8610, lng: 81.0020 }
+        },
+        {
+            username: 'Ananya Srivastava',
+            email: 'patient.ananya@medecos.in',
+            abhaId: '5555-4444-3333-2222',
+            age: 27,
+            gender: 'Female',
+            bloodGroup: 'A+',
+            allergies: ['Sulfa'],
+            mobileNumber: '9839022334',
+            address: 'Vishal Khand, Gomti Nagar, Lucknow, UP 226010',
+            location: { lat: 26.8565, lng: 80.9935 }
+        },
+        {
+            username: 'Rohan Tiwari',
+            email: 'patient.rohan@medecos.in',
+            abhaId: '1111-2222-3333-4444',
+            age: 42,
+            gender: 'Male',
+            bloodGroup: 'B+',
+            allergies: [],
+            mobileNumber: '9839033445',
+            address: 'Vineet Khand, Gomti Nagar, Lucknow, UP 226010',
+            location: { lat: 26.8475, lng: 81.0148 }
+        },
+        {
+            username: 'Sneha Pandey',
+            email: 'patient.sneha@medecos.in',
+            abhaId: '2222-3333-4444-5555',
+            age: 31,
+            gender: 'Female',
+            bloodGroup: 'AB+',
+            allergies: ['Aspirin'],
+            mobileNumber: '9839044556',
+            address: 'Vikas Khand, Gomti Nagar, Lucknow, UP 226010',
+            location: { lat: 26.8595, lng: 80.9970 }
+        },
+        {
+            username: 'Arjun Singh',
+            email: 'patient.arjun@medecos.in',
+            abhaId: '3333-4444-5555-6666',
+            age: 55,
+            gender: 'Male',
+            bloodGroup: 'O-',
+            allergies: [],
+            mobileNumber: '9839055667',
+            address: 'Sector 4, Gomti Nagar Extension, Lucknow, UP 226010',
+            location: { lat: 26.8370, lng: 81.0105 }
+        }
+    ];
 
-        process.exit();
-    } catch (error) {
-        console.error('Error during seeding:', error);
-        process.exit(1);
+    const patients = [];
+    for (const cfg of patientConfigs) {
+        const pt = await User.create({
+            ...cfg,
+            password: defaultPassword,
+            role: 'Patient',
+            isVerified: true
+        });
+        await ensureDefaultFolders(pt._id);
+        patients.push(pt);
+    }
+
+    // Link demo patients to primary providers for quick lookup
+    doctors[0].patients = patients.slice(0, 3).map(p => p.abhaId);
+    await doctors[0].save();
+    pharmacists[0].patients = [patients[0].abhaId, patients[1].abhaId];
+    await pharmacists[0].save();
+
+    console.log('Seeded Admin, 5+1 Doctors, 4 Pathologists, 4 Pharmacists, and 5 Patients in Gomti Nagar, Lucknow.');
+
+    // ---------------------------------------------------------
+    // 7. Medicines & Pharmacist Inventories (All 4 Pharmacies)
+    // ---------------------------------------------------------
+    const medicineDefs = [
+        { name: 'Paracetamol 500mg', chemicalFormula: 'C8H9NO2', doctorOnly: false, basePrice: 28 },
+        { name: 'Dolo 650mg', chemicalFormula: 'C8H9NO2', doctorOnly: false, basePrice: 34 },
+        { name: 'Amoxicillin 500mg', chemicalFormula: 'C16H19N3O5S', doctorOnly: true, basePrice: 95 },
+        { name: 'Azithromycin 500mg', chemicalFormula: 'C38H72N2O12', doctorOnly: true, basePrice: 120 },
+        { name: 'Atorvastatin 20mg', chemicalFormula: 'C33H35FN2O5', doctorOnly: true, basePrice: 145 },
+        { name: 'Metformin 500mg', chemicalFormula: 'C4H11N5', doctorOnly: true, basePrice: 65 },
+        { name: 'Amlodipine 5mg', chemicalFormula: 'C20H25ClN2O5', doctorOnly: true, basePrice: 75 },
+        { name: 'Cetirizine 10mg', chemicalFormula: 'C21H25ClN2O3', doctorOnly: false, basePrice: 22 },
+        { name: 'Omeprazole 20mg', chemicalFormula: 'C17H19N3O3S', doctorOnly: false, basePrice: 48 },
+        { name: 'Pantoprazole 40mg', chemicalFormula: 'C16H15F2N3O4S', doctorOnly: false, basePrice: 82 },
+        { name: 'Ibuprofen 400mg', chemicalFormula: 'C13H18O2', doctorOnly: false, basePrice: 36 },
+        { name: 'Vitamin C 1000mg', chemicalFormula: 'C6H8O6', doctorOnly: false, basePrice: 90 }
+    ];
+
+    const meds = await Medicine.insertMany(
+        medicineDefs.map(({ name, chemicalFormula, doctorOnly }) => ({ name, chemicalFormula, doctorOnly }))
+    );
+
+    const inventoryDocs = [];
+    const nextYear = new Date(Date.now() + 365 * 86400000);
+    pharmacists.forEach((pharma, pIdx) => {
+        medicineDefs.forEach((med, mIdx) => {
+            // Vary stock & price slightly across Gomti Nagar pharmacies for realistic comparison
+            inventoryDocs.push({
+                pharmacistId: pharma._id,
+                medicineName: med.name,
+                quantity: 40 + ((pIdx * 17 + mIdx * 13) % 160),
+                price: med.basePrice + pIdx * 3,
+                expiryDate: nextYear
+            });
+        });
+    });
+    await Inventory.insertMany(inventoryDocs);
+    console.log(`Seeded ${meds.length} Medicines and ${inventoryDocs.length} Inventory records across 4 pharmacies.`);
+
+    // ---------------------------------------------------------
+    // 8. Appointments (5 Appointments)
+    // ---------------------------------------------------------
+    const now = new Date();
+    const yesterday = new Date(now.getTime() - 86400000);
+    const twoHoursLater = new Date(now.getTime() + 2 * 3600000);
+    const tomorrow = new Date(now.getTime() + 86400000);
+    const dayAfter = new Date(now.getTime() + 2 * 86400000);
+    const nextWeek = new Date(now.getTime() + 7 * 86400000);
+
+    await Appointment.insertMany([
+        {
+            doctorId: doctors[0]._id,
+            patientId: patients[0]._id,
+            abhaId: patients[0].abhaId,
+            patientName: patients[0].username,
+            date: yesterday,
+            status: 'Completed',
+            consultationMode: 'InPerson',
+            notes: 'Follow-up after viral fever recovery.'
+        },
+        {
+            doctorId: doctors[0]._id,
+            patientId: patients[0]._id,
+            abhaId: patients[0].abhaId,
+            patientName: patients[0].username,
+            date: twoHoursLater,
+            status: 'Confirmed',
+            consultationMode: 'Video',
+            notes: 'Video consultation to review CBC lab results.'
+        },
+        {
+            doctorId: doctors[1]._id,
+            patientId: patients[1]._id,
+            abhaId: patients[1].abhaId,
+            patientName: patients[1].username,
+            date: tomorrow,
+            status: 'Confirmed',
+            consultationMode: 'InPerson',
+            notes: 'Annual lipid profile & BP checkup.'
+        },
+        {
+            doctorId: doctors[2]._id,
+            patientId: patients[2]._id,
+            abhaId: patients[2].abhaId,
+            patientName: patients[2].username,
+            date: dayAfter,
+            status: 'Pending',
+            consultationMode: 'InPerson',
+            notes: 'Knee pain after morning jog in Janeshwar Mishra Park.'
+        },
+        {
+            doctorId: doctors[3]._id,
+            patientId: patients[3]._id,
+            abhaId: patients[3].abhaId,
+            patientName: patients[3].username,
+            date: nextWeek,
+            status: 'RescheduleRequested',
+            rescheduleDate: new Date(nextWeek.getTime() + 3600000),
+            rescheduleNotes: 'Clinic schedule shifted by 1 hour — does 4 PM work?',
+            consultationMode: 'InPerson'
+        }
+    ]);
+    console.log('Seeded 5 Appointments.');
+
+    // ---------------------------------------------------------
+    // 9. Digitally Signed Prescriptions (5 Prescriptions)
+    // ---------------------------------------------------------
+    const rxSeeds = [
+        {
+            patient: patients[0],
+            doctor: doctors[0],
+            diagnosis: 'Seasonal Viral Fever & Fatigue',
+            medicines: [
+                { name: 'Paracetamol 500mg', frequency: '1-0-0-1', duration: '5 days', timing: 'Morning, Night', context: 'After Food' },
+                { name: 'Vitamin C 1000mg', frequency: '1-0-0-0', duration: '10 days', timing: 'Morning', context: 'After Food' }
+            ],
+            labTests: ['Complete Blood Count (CBC)'],
+            fulfillmentStatus: 'Unfulfilled',
+            date: yesterday
+        },
+        {
+            patient: patients[0],
+            doctor: doctors[0],
+            diagnosis: 'Allergic Rhinitis',
+            medicines: [
+                { name: 'Cetirizine 10mg', frequency: '0-0-0-1', duration: '5 days', timing: 'Night', context: 'After Food' },
+                { name: 'Pantoprazole 40mg', frequency: '1-0-0-0', duration: '5 days', timing: 'Morning', context: 'Before Food' }
+            ],
+            labTests: [],
+            fulfillmentStatus: 'Fulfilled',
+            date: new Date(now.getTime() - 4 * 86400000)
+        },
+        {
+            patient: patients[1],
+            doctor: doctors[1],
+            diagnosis: 'Borderline Hypertension & Hyperlipidemia',
+            medicines: [
+                { name: 'Atorvastatin 20mg', frequency: '0-0-0-1', duration: '30 days', timing: 'Night', context: 'After Food' },
+                { name: 'Amlodipine 5mg', frequency: '1-0-0-0', duration: '30 days', timing: 'Morning', context: 'After Food' }
+            ],
+            labTests: ['Lipid Profile'],
+            fulfillmentStatus: 'Unfulfilled',
+            date: now
+        },
+        {
+            patient: patients[2],
+            doctor: doctors[2],
+            diagnosis: 'Mild Knee Sprain',
+            medicines: [
+                { name: 'Ibuprofen 400mg', frequency: '1-0-0-1', duration: '5 days', timing: 'Morning, Night', context: 'After Food' },
+                { name: 'Omeprazole 20mg', frequency: '1-0-0-0', duration: '5 days', timing: 'Morning', context: 'Before Food' }
+            ],
+            labTests: [],
+            fulfillmentStatus: 'Unfulfilled',
+            date: now
+        },
+        {
+            patient: patients[4],
+            doctor: doctors[0],
+            diagnosis: 'Type 2 Diabetes Management',
+            medicines: [
+                { name: 'Metformin 500mg', frequency: '1-0-0-1', duration: '30 days', timing: 'Morning, Night', context: 'With Food' }
+            ],
+            labTests: ['HbA1c'],
+            fulfillmentStatus: 'Unfulfilled',
+            date: yesterday
+        }
+    ];
+
+    const prescriptions = [];
+    for (const item of rxSeeds) {
+        const sig = signPrescription(
+            {
+                abhaId: item.patient.abhaId,
+                diagnosis: item.diagnosis,
+                medicines: item.medicines,
+                labTests: item.labTests
+            },
+            item.doctor.privateKey
+        );
+        const rx = await Prescription.create({
+            abhaId: item.patient.abhaId,
+            patientName: item.patient.username,
+            patientAge: item.patient.age,
+            patientGender: item.patient.gender,
+            doctorId: item.doctor._id,
+            doctorName: item.doctor.username,
+            diagnosis: item.diagnosis,
+            medicines: item.medicines,
+            labTests: item.labTests,
+            fulfillmentStatus: item.fulfillmentStatus,
+            digitalSignature: sig.digitalSignature,
+            signaturePayload: sig.signaturePayload,
+            date: item.date
+        });
+        prescriptions.push(rx);
+    }
+    console.log(`Seeded ${prescriptions.length} digitally signed Prescriptions.`);
+
+    // ---------------------------------------------------------
+    // 10. LabTestOrders (4 Orders) + Health Vault Sync
+    // ---------------------------------------------------------
+    const sampleReportUrl = 'https://res.cloudinary.com/demo/image/upload/sample.pdf';
+    const completedOrder = await LabTestOrder.create({
+        patientId: patients[0]._id,
+        patientName: patients[0].username,
+        pathologistId: pathologists[0]._id,
+        doctorId: doctors[0]._id,
+        testName: 'Complete Blood Count (CBC)',
+        prescriptionId: prescriptions[0]._id,
+        status: 'Completed',
+        dateCompleted: now,
+        notes: 'Mildly elevated lymphocytes consistent with resolving viral fever. Hydration advised.',
+        resultSummary: 'Hemoglobin 14.2 g/dL, WBC 9,800 /uL, Platelets 2.15 lakh/uL',
+        structuredResults: [
+            { parameter: 'Hemoglobin', value: '14.2', unit: 'g/dL', referenceRange: '13.0 - 17.0', flag: 'Normal' },
+            { parameter: 'WBC Count', value: '9800', unit: '/uL', referenceRange: '4000 - 11000', flag: 'Normal' },
+            { parameter: 'Platelets', value: '215000', unit: '/uL', referenceRange: '150000 - 450000', flag: 'Normal' }
+        ],
+        reportPdf: sampleReportUrl
+    });
+    await syncLabReportToVault({
+        patientId: patients[0]._id,
+        labOrder: completedOrder,
+        reportUrl: sampleReportUrl
+    });
+
+    await LabTestOrder.insertMany([
+        {
+            patientId: patients[1]._id,
+            patientName: patients[1].username,
+            pathologistId: pathologists[0]._id,
+            doctorId: doctors[1]._id,
+            testName: 'Lipid Profile',
+            prescriptionId: prescriptions[2]._id,
+            status: 'In_Progress'
+        },
+        {
+            patientId: patients[4]._id,
+            patientName: patients[4].username,
+            pathologistId: pathologists[1]._id,
+            doctorId: doctors[0]._id,
+            testName: 'HbA1c',
+            prescriptionId: prescriptions[4]._id,
+            status: 'Pending'
+        },
+        {
+            patientId: patients[2]._id,
+            patientName: patients[2].username,
+            pathologistId: pathologists[2]._id,
+            doctorId: doctors[2]._id,
+            testName: 'Vitamin D3',
+            status: 'Pending'
+        }
+    ]);
+    console.log('Seeded 4 LabTestOrders.');
+
+    // ---------------------------------------------------------
+    // 11. ConsentGrants (Active & Pending for Consent Engine Demo)
+    // ---------------------------------------------------------
+    const thirtyDaysLater = new Date(now.getTime() + 30 * 86400000);
+    await ConsentGrant.insertMany([
+        {
+            patientId: patients[0]._id,
+            granteeId: doctors[0]._id,
+            granteeRole: 'Doctor',
+            purpose: 'Ongoing primary care consultation and CBC review',
+            initiatedBy: 'PATIENT',
+            status: 'ACTIVE',
+            scopes: ['PRESCRIPTIONS', 'LAB_REPORTS', 'VAULT_DOCUMENTS', 'ALLERGIES_PROFILE'],
+            permissions: { canView: true, canDownload: true, canFulfill: false },
+            expiresAt: thirtyDaysLater,
+            approvedAt: yesterday
+        },
+        {
+            patientId: patients[0]._id,
+            granteeId: pharmacists[0]._id,
+            granteeRole: 'Pharmacist',
+            purpose: 'Prescription dispensing at Apollo Pharmacy Patrakarpuram',
+            initiatedBy: 'PATIENT',
+            status: 'ACTIVE',
+            scopes: ['PRESCRIPTIONS', 'ALLERGIES_PROFILE'],
+            permissions: { canView: true, canDownload: false, canFulfill: true },
+            expiresAt: thirtyDaysLater,
+            approvedAt: yesterday
+        },
+        {
+            patientId: patients[0]._id,
+            granteeId: pathologists[0]._id,
+            granteeRole: 'Pathologist',
+            purpose: 'CBC blood test processing and report upload',
+            initiatedBy: 'PATIENT',
+            status: 'ACTIVE',
+            scopes: ['PRESCRIPTIONS', 'LAB_REPORTS'],
+            permissions: { canView: true, canDownload: false, canFulfill: false },
+            expiresAt: thirtyDaysLater,
+            approvedAt: yesterday
+        },
+        {
+            patientId: patients[0]._id,
+            granteeId: doctors[1]._id,
+            granteeRole: 'Doctor',
+            purpose: 'Cardiology second opinion request',
+            initiatedBy: 'PROVIDER',
+            status: 'PENDING',
+            scopes: ['PRESCRIPTIONS', 'LAB_REPORTS'],
+            permissions: { canView: true, canDownload: false, canFulfill: false },
+            expiresAt: thirtyDaysLater
+        }
+    ]);
+    console.log('Seeded 4 ConsentGrants (3 ACTIVE + 1 PENDING).');
+
+    // ---------------------------------------------------------
+    // 12. MedicineHistory & Bills (4+ entries)
+    // ---------------------------------------------------------
+    await MedicineHistory.insertMany([
+        { abhaId: patients[0].abhaId, patient: patients[0]._id, medicineId: meds[0]._id, medicineName: 'Paracetamol 500mg', takenTime: yesterday, status: 'TAKEN' },
+        { abhaId: patients[0].abhaId, patient: patients[0]._id, medicineId: meds[11]._id, medicineName: 'Vitamin C 1000mg', takenTime: yesterday, status: 'TAKEN' },
+        { abhaId: patients[1].abhaId, patient: patients[1]._id, medicineId: meds[4]._id, medicineName: 'Atorvastatin 20mg', takenTime: now, status: 'TAKEN' },
+        { abhaId: patients[2].abhaId, patient: patients[2]._id, medicineId: meds[10]._id, medicineName: 'Ibuprofen 400mg', takenTime: now, status: 'MISSED' }
+    ]);
+
+    await Bill.insertMany([
+        {
+            pharmacistId: pharmacists[0]._id,
+            abhaId: patients[0].abhaId,
+            patientName: patients[0].username,
+            prescriptionId: prescriptions[1]._id,
+            medicines: [
+                { medicineName: 'Cetirizine 10mg', quantity: 10, pricePerUnit: 22, total: 220 },
+                { medicineName: 'Pantoprazole 40mg', quantity: 5, pricePerUnit: 82, total: 410 }
+            ],
+            grandTotal: 630,
+            date: new Date(now.getTime() - 4 * 86400000)
+        },
+        {
+            pharmacistId: pharmacists[1]._id,
+            abhaId: patients[1].abhaId,
+            patientName: patients[1].username,
+            medicines: [
+                { medicineName: 'Vitamin C 1000mg', quantity: 10, pricePerUnit: 93, total: 930 }
+            ],
+            grandTotal: 930,
+            date: yesterday
+        }
+    ]);
+    console.log('Seeded MedicineHistories & sample Bill.');
+
+    console.log('-------------------------------------------');
+    console.log('LUCKNOW (GOMTI NAGAR) SEEDING COMPLETED!');
+    console.log('-------------------------------------------');
+    console.log('Demo Credentials:');
+    console.log('- Patient:     patient.mayank@medecos.in     / password123  (ABHA: 9999-8888-7777-6666)');
+    console.log('- Doctor:      dr.aarav@medecos.in           / password123');
+    console.log('- Pathologist: lab.charak@medecos.in         / password123');
+    console.log('- Pharmacist:  pharma.apollo@medecos.in      / password123');
+    console.log('- Admin:       admin@medecos.com             / Admin@123');
+    console.log('-------------------------------------------');
+
+    if (shouldManageConnection) {
+        await mongoose.disconnect();
     }
 };
 
-seedDatabase();
+if (require.main === module) {
+    seedDatabase()
+        .then(() => process.exit(0))
+        .catch((error) => {
+            console.error('Error during seeding:', error);
+            process.exit(1);
+        });
+}
+
+module.exports = { seedDatabase };
