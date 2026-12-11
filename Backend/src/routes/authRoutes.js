@@ -3,6 +3,7 @@ const router = express.Router();
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const crypto = require('crypto');
+const mongoose = require('mongoose');
 const User = require('../models/User');
 const RefreshToken = require('../models/RefreshToken');
 const abdmService = require('../services/abdmService');
@@ -14,6 +15,13 @@ const { verifyDocumentWithAI } = require('../utils/aiDocumentVerifier');
 const { medicalUpload } = require('../utils/uploadHelper');
 
 const escapeRegex = (str) => str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const ensureDbConnected = (res) => {
+    if (mongoose.connection.readyState !== 1) {
+        res.status(503).json({ message: 'Database connection unavailable. Please try again shortly.' });
+        return false;
+    }
+    return true;
+};
 const isTestBypassEnabled = () => process.env.NODE_ENV !== 'production' && process.env.ALLOW_TEST_BYPASS === 'true';
 const checkBypassOtp = (e) => isTestBypassEnabled() && e && (e.trim().toLowerCase() === 'test@test.com' || e.trim().toLowerCase().endsWith('@test.com') || e.trim().toLowerCase().endsWith('@nootp.com') || e.trim().toLowerCase().includes('+nootp@') || e.trim().toLowerCase().includes('+both@'));
 const checkBypassDoc = (e) => isTestBypassEnabled() && e && (e.trim().toLowerCase() === 'test@test.com' || e.trim().toLowerCase().endsWith('@test.com') || e.trim().toLowerCase().endsWith('@nodoc.com') || e.trim().toLowerCase().includes('+nodoc@') || e.trim().toLowerCase().includes('+both@'));
@@ -405,6 +413,7 @@ router.post('/abha/verify-otp', async (req, res) => {
 // Generate OTP for Email via Gmail SMTP / Brevo
 router.post('/email/generate-otp', async (req, res) => {
     try {
+        if (!ensureDbConnected(res)) return;
         let { email, purpose } = req.body;
         if (!email) {
             return res.status(400).json({ message: 'Email address is required' });
@@ -475,6 +484,7 @@ router.post('/email/generate-otp', async (req, res) => {
 // Verify OTP for Email & Login/Register check
 router.post('/email/verify-otp', async (req, res) => {
     try {
+        if (!ensureDbConnected(res)) return;
         let { transactionId, otp, email } = req.body;
 
         if (!transactionId || !otp || !email) {

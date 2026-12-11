@@ -1,9 +1,11 @@
 const request = require('supertest');
 const bcrypt = require('bcryptjs');
+const nodemailer = require('nodemailer');
 
 const { connectTestDb, clearTestDb, disconnectTestDb } = require('./helpers/testDb');
 const { createApp } = require('../src/app');
 const User = require('../src/models/User');
+const { sendOtpEmail } = require('../src/utils/emailService');
 
 let app;
 
@@ -94,5 +96,42 @@ describe('Phase 5 — Refresh Token Rotation, Logout Revocation & Clinical Profi
         expect(updRes.body.mobileNumber).toBe('9123456789');
         expect(updRes.body.bloodGroup).toBe('B+');
         expect(updRes.body.allergies).toEqual(['Penicillin', 'Dust']);
+    });
+
+    test('GET /api/health reports db status and sendOtpEmail falls back to SMTP if Brevo fails', async () => {
+        const healthRes = await request(app).get('/api/health');
+        expect(healthRes.status).toBe(200);
+        expect(healthRes.body.db).toBe('connected');
+
+        const prevBrevo = process.env.BREVO_API_KEY;
+        const prevUser = process.env.EMAIL_USER;
+        const prevPass = process.env.EMAIL_APP_PASSWORD;
+        process.env.BREVO_API_KEY = 'bad-brevo-key';
+        process.env.EMAIL_USER = 'test@medecos.local';
+        process.env.EMAIL_APP_PASSWORD = 'dummy-app-password';
+
+        const fetchSpy = jest.spyOn(global, 'fetch').mockResolvedValue({
+            ok: false,
+            status: 401,
+            text: async () => '{"message":"Key not found"}'
+        });
+        const sendMailMock = jest.fn().mockResolvedValue({ messageId: 'smtp-fallback-id' });
+        const smtpSpy = jest.spyOn(nodemailer, 'createTransport').mockReturnValue({ sendMail: sendMailMock });
+
+        try {
+            const result = await sendOtpEmail('user@example.com', '654321', 'Verification');
+            expect(fetchSpy).toHaveBeenCalledTimes(1);
+            expect(sendMailMock).toHaveBeenCalledTimes(1);
+            expect(result.messageId).toBe('smtp-fallback-id');
+        } finally {
+            fetchSpy.mockRestore();
+            smtpSpy.mockRestore();
+            if (prevBrevo !== undefined) process.env.BREVO_API_KEY = prevBrevo;
+            else delete process.env.BREVO_API_KEY;
+            if (prevUser !== undefined) process.env.EMAIL_USER = prevUser;
+            else delete process.env.EMAIL_USER;
+            if (prevPass !== undefined) process.env.EMAIL_APP_PASSWORD = prevPass;
+            else delete process.env.EMAIL_APP_PASSWORD;
+        }
     });
 });

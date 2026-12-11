@@ -3,6 +3,7 @@ const cors = require('cors');
 const path = require('path');
 const helmet = require('helmet');
 const rateLimit = require('express-rate-limit');
+const mongoose = require('mongoose');
 
 function createApp() {
     const app = express();
@@ -82,7 +83,12 @@ function createApp() {
     app.use('/api/agora', agoraRoutes);
 
     app.get('/api/health', (req, res) => {
-        res.json({ status: 'ok', timestamp: new Date().toISOString() });
+        const dbConnected = mongoose.connection.readyState === 1;
+        res.json({
+            status: 'ok',
+            db: dbConnected ? 'connected' : 'disconnected',
+            timestamp: new Date().toISOString()
+        });
     });
 
     // Centralized Multer / Error Handler

@@ -125,62 +125,82 @@ const sendOtpEmail = async (toEmail, otp, purpose = 'Verification') => {
     </html>
     `;
 
+    const errors = [];
+
     // 1. If configured with Brevo HTTP API (Port 443 - works on Render Free Tier)
-    if (process.env.BREVO_API_KEY) {
-        const response = await fetch('https://api.brevo.com/v3/smtp/email', {
-            method: 'POST',
-            headers: {
-                'accept': 'application/json',
-                'api-key': process.env.BREVO_API_KEY,
-                'content-type': 'application/json'
-            },
-            body: JSON.stringify({
-                sender: { name: 'MedEcos Security', email: process.env.EMAIL_USER || 'medecosmail@gmail.com' },
-                to: [{ email: toEmail }],
-                subject: `MedEcos Verification Code: ${otp}`,
-                htmlContent: htmlContent
-            })
-        });
-        if (!response.ok) {
-            const errBody = await response.text();
-            throw new Error(`Brevo HTTP API delivery failed: ${errBody}`);
+    const brevoKey = (process.env.BREVO_API_KEY || '').replace(/['"\s]/g, '').trim();
+    if (brevoKey) {
+        try {
+            const senderEmail = (process.env.BREVO_SENDER_EMAIL || process.env.EMAIL_USER || 'medecosmail@gmail.com').trim();
+            const response = await fetch('https://api.brevo.com/v3/smtp/email', {
+                method: 'POST',
+                headers: {
+                    'accept': 'application/json',
+                    'api-key': brevoKey,
+                    'content-type': 'application/json'
+                },
+                body: JSON.stringify({
+                    sender: { name: 'MedEcos Security', email: senderEmail },
+                    to: [{ email: toEmail }],
+                    subject: `MedEcos Verification Code: ${otp}`,
+                    htmlContent: htmlContent
+                })
+            });
+            if (!response.ok) {
+                const errBody = await response.text();
+                throw new Error(`Brevo HTTP API delivery failed (${response.status}): ${errBody}`);
+            }
+            return await response.json();
+        } catch (err) {
+            console.warn('Brevo email delivery failed, trying next provider:', err.message);
+            errors.push(err.message);
         }
-        return await response.json();
     }
 
     // 2. If configured with Resend HTTP API (Port 443 - works on Render Free Tier)
-    if (process.env.RESEND_API_KEY) {
-        const response = await fetch('https://api.resend.com/emails', {
-            method: 'POST',
-            headers: {
-                'Authorization': `Bearer ${process.env.RESEND_API_KEY}`,
-                'Content-Type': 'application/json'
-            },
-            body: JSON.stringify({
-                from: 'MedEcos Security <onboarding@resend.dev>',
-                to: [toEmail],
-                subject: `MedEcos Verification Code: ${otp}`,
-                html: htmlContent
-            })
-        });
-        if (!response.ok) {
-            const errBody = await response.text();
-            throw new Error(`Resend HTTP API delivery failed: ${errBody}`);
+    const resendKey = (process.env.RESEND_API_KEY || '').replace(/['"\s]/g, '').trim();
+    if (resendKey) {
+        try {
+            const response = await fetch('https://api.resend.com/emails', {
+                method: 'POST',
+                headers: {
+                    'Authorization': `Bearer ${resendKey}`,
+                    'Content-Type': 'application/json'
+                },
+                body: JSON.stringify({
+                    from: 'MedEcos Security <onboarding@resend.dev>',
+                    to: [toEmail],
+                    subject: `MedEcos Verification Code: ${otp}`,
+                    html: htmlContent
+                })
+            });
+            if (!response.ok) {
+                const errBody = await response.text();
+                throw new Error(`Resend HTTP API delivery failed (${response.status}): ${errBody}`);
+            }
+            return await response.json();
+        } catch (err) {
+            console.warn('Resend email delivery failed, trying next provider:', err.message);
+            errors.push(err.message);
         }
-        return await response.json();
     }
 
     // 3. Fallback to standard SMTP (Port 587/465)
-    const fromEmail = process.env.EMAIL_USER || 'noreply@medecos.local';
-    const mailOptions = {
-        from: `"MedEcos Security" <${fromEmail}>`,
-        to: toEmail,
-        subject: `MedEcos Verification Code: ${otp}`,
-        html: htmlContent
-    };
+    try {
+        const fromEmail = process.env.EMAIL_USER || 'noreply@medecos.local';
+        const mailOptions = {
+            from: `"MedEcos Security" <${fromEmail}>`,
+            to: toEmail,
+            subject: `MedEcos Verification Code: ${otp}`,
+            html: htmlContent
+        };
 
-    const transporter = createTransporter();
-    return await transporter.sendMail(mailOptions);
+        const transporter = createTransporter();
+        return await transporter.sendMail(mailOptions);
+    } catch (err) {
+        errors.push(err.message);
+        throw new Error(`All email delivery providers failed: ${errors.join(' | ')}`);
+    }
 };
 
 module.exports = {
