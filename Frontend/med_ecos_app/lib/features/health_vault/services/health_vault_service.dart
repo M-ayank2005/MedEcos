@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:http_parser/http_parser.dart';
@@ -282,14 +283,17 @@ class HealthVaultService {
         req.fields['notes'] = notes;
 
         final ext = originalName.split('.').last.toLowerCase();
+        final safeFilename = originalName.contains('.')
+            ? originalName
+            : '$originalName.${fileType == 'pdf' ? 'pdf' : 'jpg'}';
         final contentType = fileType == 'pdf' || ext == 'pdf'
             ? MediaType('application', 'pdf')
-            : MediaType('image', ext == 'png' ? 'png' : 'jpeg');
+            : MediaType('image', ext == 'png' ? 'png' : (ext == 'webp' ? 'webp' : 'jpeg'));
 
         req.files.add(http.MultipartFile.fromBytes(
           'file',
           bytes,
-          filename: originalName,
+          filename: safeFilename,
           contentType: contentType,
         ));
 
@@ -387,7 +391,7 @@ class HealthVaultService {
     );
     if (doc.id.isEmpty) return false;
 
-    if (!doc.isBase64 && doc.filePath.isNotEmpty) {
+    if (!kIsWeb && !doc.isBase64 && doc.filePath.isNotEmpty) {
       try {
         final file = File(doc.filePath);
         if (await file.exists()) {

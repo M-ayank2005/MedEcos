@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'dart:typed_data';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:intl/intl.dart';
@@ -24,7 +25,7 @@ class DocumentViewerScreen extends StatelessWidget {
     if (document.isBase64) {
       return document.base64Bytes;
     }
-    if (document.filePath.isNotEmpty) {
+    if (!kIsWeb && document.filePath.isNotEmpty) {
       try {
         final file = File(document.filePath);
         if (await file.exists()) {

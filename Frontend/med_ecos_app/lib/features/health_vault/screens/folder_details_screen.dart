@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
@@ -126,7 +127,7 @@ class _FolderDetailsScreenState extends State<FolderDetailsScreen> {
         final file = result.files.first;
         await _saveAndRegisterFile(
           fileBytes: file.bytes,
-          sourcePath: file.path,
+          sourcePath: kIsWeb ? null : file.path,
           originalName: file.name,
           fileSize: file.size,
           fileType: 'pdf',
@@ -147,10 +148,12 @@ class _FolderDetailsScreenState extends State<FolderDetailsScreen> {
       if (picked != null) {
         final bytes = await picked.readAsBytes();
         final size = bytes.length;
+        final rawName = picked.name.isNotEmpty ? picked.name : p.basename(picked.path);
+        final safeName = rawName.contains('.') ? rawName : '$rawName.jpg';
         await _saveAndRegisterFile(
           fileBytes: bytes,
-          sourcePath: picked.path,
-          originalName: p.basename(picked.path),
+          sourcePath: kIsWeb ? null : picked.path,
+          originalName: safeName,
           fileSize: size,
           fileType: 'image',
         );
@@ -227,36 +230,39 @@ class _FolderDetailsScreenState extends State<FolderDetailsScreen> {
     if (confirm != true) return;
 
     String savedPath = '';
-    // Try copying to persistent app documents directory
-    try {
-      final appDir = await getApplicationDocumentsDirectory();
-      final vaultDir = Directory('${appDir.path}/health_vault_files');
-      if (!await vaultDir.exists()) {
-        await vaultDir.create(recursive: true);
-      }
-      final ext = p.extension(originalName).isEmpty ? (fileType == 'pdf' ? '.pdf' : '.jpg') : p.extension(originalName);
-      final destPath = '${vaultDir.path}/doc_${DateTime.now().millisecondsSinceEpoch}$ext';
+    if (!kIsWeb) {
+      // Try copying to persistent app documents directory on mobile/desktop
+      try {
+        final appDir = await getApplicationDocumentsDirectory();
+        final vaultDir = Directory('${appDir.path}/health_vault_files');
+        if (!await vaultDir.exists()) {
+          await vaultDir.create(recursive: true);
+        }
+        final ext = p.extension(originalName).isEmpty ? (fileType == 'pdf' ? '.pdf' : '.jpg') : p.extension(originalName);
+        final destPath = '${vaultDir.path}/doc_${DateTime.now().millisecondsSinceEpoch}$ext';
 
-      if (fileBytes != null) {
-        final destFile = File(destPath);
-        await destFile.writeAsBytes(fileBytes);
-        savedPath = destPath;
-      } else if (sourcePath != null && sourcePath.isNotEmpty) {
-        final srcFile = File(sourcePath);
-        final destFile = await srcFile.copy(destPath);
-        savedPath = destFile.path;
+        if (fileBytes != null) {
+          final destFile = File(destPath);
+          await destFile.writeAsBytes(fileBytes);
+          savedPath = destPath;
+        } else if (sourcePath != null && sourcePath.isNotEmpty) {
+          final srcFile = File(sourcePath);
+          final destFile = await srcFile.copy(destPath);
+          savedPath = destFile.path;
+        }
+      } catch (_) {
+        if (fileBytes != null) {
+          savedPath = 'data:application/${fileType == "pdf" ? "pdf" : "image"};base64,${base64Encode(fileBytes)}';
+        } else if (sourcePath != null && sourcePath.isNotEmpty) {
+          savedPath = sourcePath;
+        }
       }
-    } catch (_) {
-      // Fallback to base64 if directory copy fails
-      if (fileBytes != null) {
-        savedPath = 'data:application/${fileType == "pdf" ? "pdf" : "image"};base64,${base64Encode(fileBytes)}';
-      } else if (sourcePath != null && sourcePath.isNotEmpty) {
-        savedPath = sourcePath;
-      }
+    } else if (fileBytes != null) {
+      savedPath = 'data:application/${fileType == "pdf" ? "pdf" : "image"};base64,${base64Encode(fileBytes)}';
     }
 
     Uint8List? bytesToUpload = fileBytes;
-    if (bytesToUpload == null && savedPath.isNotEmpty && !savedPath.startsWith('data:')) {
+    if (!kIsWeb && bytesToUpload == null && savedPath.isNotEmpty && !savedPath.startsWith('data:')) {
       try {
         bytesToUpload = await File(savedPath).readAsBytes();
       } catch (_) {}

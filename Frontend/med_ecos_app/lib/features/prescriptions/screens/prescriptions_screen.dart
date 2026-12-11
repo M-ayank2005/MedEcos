@@ -132,7 +132,8 @@ class _PrescriptionsScreenState extends State<PrescriptionsScreen> {
       );
       if (photo != null) {
         final bytes = await photo.readAsBytes();
-        await _uploadPrescriptionBytes(bytes, photo.name);
+        final name = photo.name.contains('.') ? photo.name : '${photo.name.isEmpty ? 'prescription' : photo.name}.jpg';
+        await _uploadPrescriptionBytes(bytes, name);
       }
     } catch (e) {
       if (mounted) {
