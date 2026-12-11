@@ -176,6 +176,76 @@ const seedDatabase = async (mongoUri = process.env.MONGO_URI) => {
             rating: 4.6,
             reviewCount: 142,
             mobileNumber: '9415011005'
+        },
+        {
+            username: 'Dr. Arjun Kulkarni',
+            email: 'dr.arjun.blr@medecos.in',
+            speciality: 'Pediatrician',
+            hospital: 'Kalyani Magnum Health Hub, Doresanipalya',
+            address: 'Doresanipalya, JP Nagar 4th Phase, Near Omnissa, Bengaluru 560076',
+            imageInitials: 'AK',
+            location: { lat: 12.9022, lng: 77.5932 },
+            experienceYears: 9,
+            consultationFee: 650,
+            rating: 4.8,
+            reviewCount: 204,
+            mobileNumber: '9845011001'
+        },
+        {
+            username: 'Dr. Divya Rao',
+            email: 'dr.divya.blr@medecos.in',
+            speciality: 'Dermatologist',
+            hospital: 'Bilekahalli Skin & Wellness Clinic',
+            address: 'Bilekahalli, Bannerghatta Main Rd, Near IIMB, Bengaluru 560076',
+            imageInitials: 'DR',
+            location: { lat: 12.9005, lng: 77.5975 },
+            experienceYears: 10,
+            consultationFee: 700,
+            rating: 4.9,
+            reviewCount: 289,
+            mobileNumber: '9845011002'
+        },
+        {
+            username: 'Dr. Karthik Gowda',
+            email: 'dr.karthik.blr@medecos.in',
+            speciality: 'General Physician',
+            hospital: 'Apollo Hospitals, Bannerghatta Road',
+            address: '154/11 Bannerghatta Main Rd, Opposite IIMB, Bengaluru 560076',
+            imageInitials: 'KG',
+            location: { lat: 12.8961, lng: 77.5985 },
+            experienceYears: 14,
+            consultationFee: 750,
+            rating: 4.9,
+            reviewCount: 512,
+            mobileNumber: '9845011003'
+        },
+        {
+            username: 'Dr. Meera Nair',
+            email: 'dr.meera.blr@medecos.in',
+            speciality: 'Cardiologist',
+            hospital: 'Fortis Hospital, Bannerghatta Road',
+            address: '154/9 Bannerghatta Main Rd, Bilekahalli, Bengaluru 560076',
+            imageInitials: 'MN',
+            location: { lat: 12.8948, lng: 77.5988 },
+            experienceYears: 16,
+            consultationFee: 1100,
+            rating: 4.8,
+            reviewCount: 347,
+            mobileNumber: '9845011004'
+        },
+        {
+            username: 'Dr. Vikram Hegde',
+            email: 'dr.vikram.blr@medecos.in',
+            speciality: 'Orthopedic Surgeon',
+            hospital: 'Aster RV Hospital, JP Nagar',
+            address: 'CA 37, 24th Main Rd, ITI Layout, JP Nagar 1st Phase, Bengaluru 560078',
+            imageInitials: 'VH',
+            location: { lat: 12.9117, lng: 77.5808 },
+            experienceYears: 12,
+            consultationFee: 900,
+            rating: 4.7,
+            reviewCount: 231,
+            mobileNumber: '9845011005'
         }
     ];
 
@@ -270,6 +340,22 @@ const seedDatabase = async (mongoUri = process.env.MONGO_URI) => {
             location: { lat: 26.8482, lng: 81.0132 },
             mobileNumber: '9415022004',
             labTestsProvided: ['Complete Blood Count (CBC)', 'Thyroid Profile (T3, T4, TSH)', 'Liver Function Test (LFT)', 'Iron Studies']
+        },
+        {
+            username: 'Apollo Diagnostics - Bannerghatta Rd',
+            email: 'lab.apollo.blr@medecos.in',
+            address: 'Bannerghatta Main Rd, Opposite IIMB, Bengaluru 560076',
+            location: { lat: 12.8968, lng: 77.5992 },
+            mobileNumber: '9845022001',
+            labTestsProvided: ['Complete Blood Count (CBC)', 'Lipid Profile', 'Thyroid Profile (T3, T4, TSH)', 'HbA1c', 'Liver Function Test (LFT)']
+        },
+        {
+            username: 'Anand Diagnostic Lab - JP Nagar',
+            email: 'lab.anand.blr@medecos.in',
+            address: '24th Main Rd, JP Nagar 5th Phase, Bengaluru 560078',
+            location: { lat: 12.9068, lng: 77.5876 },
+            mobileNumber: '9845022002',
+            labTestsProvided: ['Complete Blood Count (CBC)', 'HbA1c', 'Vitamin D3', 'Kidney Function Test (KFT)']
         }
     ];
 
@@ -328,6 +414,20 @@ const seedDatabase = async (mongoUri = process.env.MONGO_URI) => {
             address: 'Sector 4, Shaheed Path, Gomti Nagar Extension, Lucknow, UP 226010',
             location: { lat: 26.8355, lng: 81.0124 },
             mobileNumber: '9415033004'
+        },
+        {
+            username: 'MedPlus Pharmacy - Bilekahalli',
+            email: 'pharma.medplus.blr@medecos.in',
+            address: 'Bannerghatta Main Rd, Bilekahalli, Near Omnissa, Bengaluru 560076',
+            location: { lat: 12.8992, lng: 77.5966 },
+            mobileNumber: '9845033001'
+        },
+        {
+            username: 'Apollo Pharmacy - JP Nagar 4th Phase',
+            email: 'pharma.apollo.blr@medecos.in',
+            address: 'Doresanipalya, JP Nagar 4th Phase, Bengaluru 560076',
+            location: { lat: 12.9038, lng: 77.5920 },
+            mobileNumber: '9845033002'
         }
     ];
 

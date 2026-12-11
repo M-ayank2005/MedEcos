@@ -142,17 +142,21 @@ describe('Phase 5 — Refresh Token Rotation, Logout Revocation & Clinical Profi
 
         const docsRes = await request(app).get('/api/public/doctors');
         expect(docsRes.status).toBe(200);
-        expect(docsRes.body.length).toBe(5);
-        expect(docsRes.body.every(d => d.address.includes('Gomti Nagar'))).toBe(true);
+        expect(docsRes.body.filter(d => d.address.includes('Gomti Nagar')).length).toBe(5);
+        expect(docsRes.body.filter(d => d.address.includes('Bengaluru')).length).toBe(5);
 
-        const labsRes = await request(app).get('/api/public/facilities?role=Pathologist&lat=26.861&lng=81.002');
+        const labsRes = await request(app).get('/api/public/facilities?role=Pathologist&lat=26.861&lng=81.002&radiusKm=15');
         expect(labsRes.status).toBe(200);
         expect(labsRes.body.length).toBe(4);
 
-        const pharmRes = await request(app).get('/api/public/facilities?role=Pharmacist&medicine=Paracetamol&lat=26.861&lng=81.002');
+        const pharmRes = await request(app).get('/api/public/facilities?role=Pharmacist&medicine=Paracetamol&lat=26.861&lng=81.002&radiusKm=15');
         expect(pharmRes.status).toBe(200);
         expect(pharmRes.body.length).toBe(4);
         expect(pharmRes.body.every(p => p.hasRequestedMedicine === true)).toBe(true);
+
+        const blrDocsRes = await request(app).get('/api/public/facilities?role=Doctor&lat=12.9015&lng=77.5945&radiusKm=5');
+        expect(blrDocsRes.status).toBe(200);
+        expect(blrDocsRes.body.length).toBe(5);
 
         const rx = await Prescription.findOne({ abhaId: '9999-8888-7777-6666' });
         expect(rx).toBeTruthy();
