@@ -1,4 +1,29 @@
-const { GoogleGenerativeAI } = require('@google/generative-ai');
+const { SchemaType, getGeminiApiKey, generateJsonWithFallback } = require('./geminiClient');
+
+const PRESCRIPTION_SCHEMA = {
+    type: SchemaType.OBJECT,
+    properties: {
+        doctorName: { type: SchemaType.STRING },
+        prescriptionDate: { type: SchemaType.STRING, nullable: true },
+        diagnosis: { type: SchemaType.STRING },
+        medicines: {
+            type: SchemaType.ARRAY,
+            items: {
+                type: SchemaType.OBJECT,
+                properties: {
+                    name: { type: SchemaType.STRING },
+                    dosage: { type: SchemaType.STRING },
+                    timing: { type: SchemaType.STRING },
+                    context: { type: SchemaType.STRING },
+                    durationDays: { type: SchemaType.INTEGER },
+                    instruction: { type: SchemaType.STRING }
+                },
+                required: ['name', 'dosage', 'timing', 'context', 'durationDays', 'instruction']
+            }
+        }
+    },
+    required: ['doctorName', 'diagnosis', 'medicines']
+};
 
 /**
  * Extracts structured medicine doses from a prescription image buffer or URL using Gemini Vision AI.
@@ -7,39 +32,20 @@ const { GoogleGenerativeAI } = require('@google/generative-ai');
  * @returns {Promise<Object>} Extracted prescription data
  */
 async function extractPrescriptionWithAI(fileBuffer, mimeType = 'image/jpeg') {
-    const apiKey = process.env.GEMINI_API_KEY;
-    if (!apiKey) {
+    if (!getGeminiApiKey()) {
         console.warn('GEMINI_API_KEY not set. Returning template structure for verification.');
         return getFallbackExtraction();
     }
 
     try {
-        const genAI = new GoogleGenerativeAI(apiKey);
-
-        const model = genAI.getGenerativeModel(
-            { model: 'gemini-2.5-flash' },
-            { apiVersion: 'v1beta' }
-        );
-
         const prompt = `You are an expert medical AI specializing in reading handwritten and printed medical prescriptions.
 Analyze this prescription image/document and extract EVERY prescribed medicine listed into a structured JSON array.
 Important: A prescription often contains multiple medicines. Carefully inspect every line and return all medicines found.
-You MUST respond with ONLY raw JSON — no markdown, no code blocks, no explanation. Just pure JSON matching this schema exactly:
-{
-  "doctorName": "Doctor's name if visible, else 'Scanned Doctor'",
-  "prescriptionDate": "Prescription date if visible formatted as YYYY-MM-DD, else today's date in YYYY-MM-DD format",
-  "diagnosis": "Diagnosis or complaint if visible, else 'General Prescription'",
-  "medicines": [
-    {
-      "name": "Full medicine name with strength (e.g. Paracetamol 500mg, Amoxicillin 500mg)",
-      "dosage": "Dosage unit (e.g. 1 Tablet, 10 ml)",
-      "timing": "Standardized timing: must be one or combination of 'Morning', 'Afternoon', 'Evening', 'Night' (e.g. 'Morning, Night' for BD/twice daily)",
-      "context": "Must be one of: 'After Food', 'Before Food', 'With Food'",
-      "durationDays": number of days (integer, e.g. 5, 7, 0 if ongoing),
-      "instruction": "Special instructions if any"
-    }
-  ]
-}`;
+Return JSON matching this schema:
+- doctorName: Doctor's name if visible, else "Scanned Doctor"
+- prescriptionDate: Prescription date if visible formatted as YYYY-MM-DD, else null
+- diagnosis: Diagnosis or complaint if visible, else "General Prescription"
+- medicines: array of { name (with strength), dosage (e.g. "1 Tablet", "10 ml"), timing (combination of "Morning", "Afternoon", "Evening", "Night"), context ("After Food", "Before Food", or "With Food"), durationDays (integer, 0 if ongoing), instruction }`;
 
         const imagePart = {
             inlineData: {
@@ -48,16 +54,20 @@ You MUST respond with ONLY raw JSON — no markdown, no code blocks, no explanat
             }
         };
 
-        const result = await model.generateContent([prompt, imagePart]);
-        let responseText = result.response.text().trim();
-        // Strip markdown code fences if Gemini wraps in ```json ... ```
-        responseText = responseText.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/i, '').trim();
-        const parsed = JSON.parse(responseText);
+        const parsed = await generateJsonWithFallback({
+            contents: [prompt, imagePart],
+            responseSchema: PRESCRIPTION_SCHEMA
+        });
+
+        const todayStr = new Date().toISOString().split('T')[0];
+        const validDate = typeof parsed.prescriptionDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(parsed.prescriptionDate)
+            ? parsed.prescriptionDate
+            : todayStr;
 
         return {
             success: true,
             doctorName: parsed.doctorName || 'Scanned Doctor',
-            prescriptionDate: parsed.prescriptionDate || new Date().toISOString().split('T')[0],
+            prescriptionDate: validDate,
             diagnosis: parsed.diagnosis || 'General Prescription',
             medicines: Array.isArray(parsed.medicines) ? parsed.medicines : []
         };

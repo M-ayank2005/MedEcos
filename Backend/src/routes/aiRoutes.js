@@ -1,8 +1,22 @@
 const express = require('express');
 const router = express.Router();
-const { GoogleGenerativeAI } = require('@google/generative-ai');
 const { protect } = require('../middleware/authMiddleware');
 const { resolvePatient } = require('../utils/patientResolver');
+const {
+    SchemaType,
+    getGeminiApiKey,
+    generateWithFallback,
+    generateJsonWithFallback
+} = require('../utils/geminiClient');
+
+const CLASH_RESPONSE_SCHEMA = {
+    type: SchemaType.OBJECT,
+    properties: {
+        clash: { type: SchemaType.BOOLEAN },
+        reason: { type: SchemaType.STRING }
+    },
+    required: ['clash', 'reason']
+};
 
 const KNOWN_INTERACTIONS = {
     aspirin: {
@@ -110,26 +124,32 @@ router.post('/check-clashes', protect, async (req, res) => {
         }
 
         // 4. Server-side Gemini fallback
-        const apiKey = process.env.GEMINI_API_KEY;
-        if (!apiKey) {
+        if (!getGeminiApiKey()) {
             return res.json({ result: 'NO_CLASH', clash: false, source: 'local_only' });
         }
 
-        const genAI = new GoogleGenerativeAI(apiKey);
-        const model = genAI.getGenerativeModel({ model: 'gemini-2.5-flash' }, { apiVersion: 'v1beta' });
-        const prompt = `I am a medical professional. Check for severe drug interactions.
+        const prompt = `You are a clinical pharmacology assistant checking for severe or clinically notable drug-drug interactions.
 Existing patient medicines: ${currentMedicines.length === 0 ? 'None' : currentMedicines.join(', ')}.
 New medicine to add: ${newMedicine}.
-Respond STRICTLY with "CLASH: <reason>" if there is a severe or notable interaction.
-Respond STRICTLY with "NO_CLASH" if there are no interactions. Nothing else.`;
+Set "clash" to true ONLY if there is a severe or clinically notable interaction; otherwise false.
+If "clash" is true, provide a concise 1-sentence clinical reason in "reason"; if "clash" is false, set "reason" to "".`;
 
-        const aiResult = await model.generateContent(prompt);
-        const text = aiResult.response.text().trim();
-        clashCache.set(cacheKey, text);
+        const parsed = await generateJsonWithFallback({
+            contents: prompt,
+            responseSchema: CLASH_RESPONSE_SCHEMA,
+            generationConfig: { temperature: 0.1 }
+        });
+
+        const hasClash = Boolean(parsed && parsed.clash);
+        const reason = String(parsed?.reason || '').trim();
+        const normalizedResult = hasClash
+            ? `CLASH: ${reason || 'Potential drug-drug interaction detected.'}`
+            : 'NO_CLASH';
+        clashCache.set(cacheKey, normalizedResult);
 
         return res.json({
-            result: text,
-            clash: text.startsWith('CLASH:'),
+            result: normalizedResult,
+            clash: hasClash,
             source: 'gemini'
         });
     } catch (error) {
@@ -146,35 +166,32 @@ router.post('/chat', protect, async (req, res) => {
             return res.status(400).json({ message: 'Chat history is required' });
         }
 
-        const apiKey = process.env.GEMINI_API_KEY;
-        if (!apiKey) {
+        const contents = history
+            .map(msg => ({
+                role: msg.role === 'user' ? 'user' : 'model',
+                parts: [{ text: String(msg.text || '').trim() }]
+            }))
+            .filter(msg => msg.parts[0].text.length > 0);
+
+        if (contents.length === 0) {
+            return res.status(400).json({ message: 'Chat history must contain at least one non-empty message' });
+        }
+
+        if (!getGeminiApiKey()) {
             return res.json({
                 reply: 'Namaste! Vaidya AI cloud reasoning is currently in offline mode. For urgent symptoms please visit a nearby verified doctor on the Doctors Map, or check your medicines under Today\'s Reminders.',
                 source: 'offline_fallback'
             });
         }
 
-        const genAI = new GoogleGenerativeAI(apiKey);
-        const model = genAI.getGenerativeModel(
-            {
-                model: 'gemini-2.5-flash',
-                ...(systemInstruction ? { systemInstruction } : {})
-            },
-            { apiVersion: 'v1beta' }
-        );
-
-        const contents = history.map(msg => ({
-            role: msg.role === 'user' ? 'user' : 'model',
-            parts: [{ text: String(msg.text || '') }]
-        }));
-
-        const response = await model.generateContent({
+        const reply = await generateWithFallback({
             contents,
-            generationConfig: { temperature: 0.5, maxOutputTokens: 800 }
+            ...(systemInstruction ? { systemInstruction: String(systemInstruction) } : {}),
+            generationConfig: { temperature: 0.5, maxOutputTokens: 1500 }
         });
 
         return res.json({
-            reply: response.response.text().trim(),
+            reply,
             source: 'gemini'
         });
     } catch (error) {
@@ -193,16 +210,13 @@ router.post('/explain-report', protect, async (req, res) => {
             return res.status(400).json({ message: 'testName is required' });
         }
 
-        const apiKey = process.env.GEMINI_API_KEY;
-        if (!apiKey) {
+        if (!getGeminiApiKey()) {
             return res.json({
                 explanation: `Summary for ${testName}: ${resultSummary || notes || 'Please review the attached lab PDF with your doctor.'}\n\nNote: This is informational assistance only and not a clinical diagnosis.`,
                 disclaimer: 'AI assistance only — consult your doctor for clinical decisions.'
             });
         }
 
-        const genAI = new GoogleGenerativeAI(apiKey);
-        const model = genAI.getGenerativeModel({ model: 'gemini-2.5-flash' }, { apiVersion: 'v1beta' });
         const prompt = `Explain the medical lab test "${testName}" in clear, calm, simple language for a patient.
 Observed result summary: "${resultSummary || 'Not provided'}".
 Notes: "${notes || 'None'}".
@@ -212,9 +226,9 @@ Include:
 3) 2 helpful questions the patient can ask their doctor.
 Keep it concise (under 180 words) and end with: "Note: Informational assistance only — always consult your doctor."`;
 
-        const result = await model.generateContent(prompt);
+        const explanation = await generateWithFallback({ contents: prompt });
         return res.json({
-            explanation: result.response.text().trim(),
+            explanation,
             disclaimer: 'AI assistance only — consult your doctor for clinical decisions.'
         });
     } catch (error) {

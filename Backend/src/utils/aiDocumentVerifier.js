@@ -1,4 +1,17 @@
-const { GoogleGenerativeAI } = require('@google/generative-ai');
+const { SchemaType, getGeminiApiKey, generateJsonWithFallback } = require('./geminiClient');
+
+const VERIFICATION_SCHEMA = {
+    type: SchemaType.OBJECT,
+    properties: {
+        verified: { type: SchemaType.BOOLEAN },
+        confidenceScore: { type: SchemaType.NUMBER },
+        documentTypeDetected: { type: SchemaType.STRING },
+        extractedRegistrationNumber: { type: SchemaType.STRING, nullable: true },
+        extractedName: { type: SchemaType.STRING, nullable: true },
+        notes: { type: SchemaType.STRING }
+    },
+    required: ['verified', 'confidenceScore', 'documentTypeDetected', 'notes']
+};
 
 /**
  * Verifies professional medical, pharmacy, or pathology documents using Gemini Vision AI.
@@ -9,32 +22,23 @@ const { GoogleGenerativeAI } = require('@google/generative-ai');
  * @returns {Promise<Object>} AI verification result and assessment notes
  */
 async function verifyDocumentWithAI(fileBuffer, mimeType = 'image/jpeg', role = 'Doctor', username = '') {
-    const apiKey = process.env.GEMINI_API_KEY;
-    if (!apiKey) {
+    if (!getGeminiApiKey()) {
         console.warn('GEMINI_API_KEY not set. Returning simulation verification result.');
         return getFallbackVerification(role, username);
     }
 
     try {
-        const genAI = new GoogleGenerativeAI(apiKey);
-        const model = genAI.getGenerativeModel(
-            { model: 'gemini-2.5-flash' },
-            { apiVersion: 'v1beta' }
-        );
-
         const prompt = `You are an expert medical practice compliance and credential verification AI.
 You are tasked with evaluating an uploaded professional registration document, license, or certificate submitted by a practitioner applying for the role of "${role}" (Applicant Name: "${username}").
 
 Analyze the visual document and check if it represents a valid professional credential (such as Medical Registration License, Pharmacy Council Registration, NABL/Lab Accreditation, Degree Certificate, or official Hospital/Clinical ID).
-Return ONLY pure JSON matching this exact schema:
-{
-  "verified": boolean (true if it appears to be a legitimate professional medical/pharmacy/pathology document relevant to the role, false if it is unrelated, incomplete, or invalid),
-  "confidenceScore": number between 0 and 100 representing your assessment confidence,
-  "documentTypeDetected": string (e.g. "Medical Council Registration License", "Pharmacy Board Certificate", "Pathology Lab Accreditation", "Degree Certificate", "Government Medical ID", or "Invalid/Unrelated Document"),
-  "extractedRegistrationNumber": string or null (extract any registration number, license number, or ID code found),
-  "extractedName": string or null (extract practitioner or institution name visible on the document),
-  "notes": string (brief, clear 1-2 sentence assessment explaining what was verified and any key observations for the human Admin reviewer)
-}`;
+Return JSON with:
+- verified: boolean (true if legitimate professional medical/pharmacy/pathology document relevant to the role, false if unrelated, incomplete, or invalid)
+- confidenceScore: number between 0 and 100
+- documentTypeDetected: string (e.g. "Medical Council Registration License", "Pharmacy Board Certificate", "Pathology Lab Accreditation", "Degree Certificate", "Government Medical ID", or "Invalid/Unrelated Document")
+- extractedRegistrationNumber: string or null
+- extractedName: string or null
+- notes: brief 1-2 sentence assessment for the human Admin reviewer`;
 
         const imagePart = {
             inlineData: {
@@ -43,10 +47,10 @@ Return ONLY pure JSON matching this exact schema:
             }
         };
 
-        const result = await model.generateContent([prompt, imagePart]);
-        let responseText = result.response.text().trim();
-        responseText = responseText.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/i, '').trim();
-        const parsed = JSON.parse(responseText);
+        const parsed = await generateJsonWithFallback({
+            contents: [prompt, imagePart],
+            responseSchema: VERIFICATION_SCHEMA
+        });
 
         return {
             status: parsed.verified ? 'verified' : 'rejected',

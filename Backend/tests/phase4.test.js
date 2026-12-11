@@ -1,5 +1,6 @@
 const request = require('supertest');
 const bcrypt = require('bcryptjs');
+const { GoogleGenerativeAI } = require('@google/generative-ai');
 
 const { connectTestDb, clearTestDb, disconnectTestDb } = require('./helpers/testDb');
 const { createApp } = require('../src/app');
@@ -117,5 +118,107 @@ describe('Phase 4 — Backend AI Proxy, Allergy Safety & Clinical Triage', () =>
         expect(explainRes.body.disclaimer).toMatch(/consult your doctor/i);
 
         if (prevKey) process.env.GEMINI_API_KEY = prevKey;
+    });
+
+    test('POST /api/v1/ai/check-clashes uses structured JSON output and retries on 503 fallback', async () => {
+        const prevKey = process.env.GEMINI_API_KEY;
+        process.env.GEMINI_API_KEY = 'test-dummy-key';
+
+        const { token } = await createAndLogin({
+            username: 'Dr. Json',
+            email: 'json@doc.com',
+            role: 'Doctor'
+        });
+
+        let callCount = 0;
+        const spy = jest.spyOn(GoogleGenerativeAI.prototype, 'getGenerativeModel').mockImplementation(() => ({
+            generateContent: jest.fn(async () => {
+                callCount += 1;
+                if (callCount === 1) {
+                    const err = new Error('503 Service Unavailable');
+                    err.status = 503;
+                    throw err;
+                }
+                if (callCount === 2) {
+                    return { response: { text: () => JSON.stringify({ clash: false, reason: '' }) } };
+                }
+                return {
+                    response: {
+                        text: () => JSON.stringify({
+                            clash: true,
+                            reason: 'Clarithromycin inhibits Simvastatin CYP3A4 metabolism.'
+                        })
+                    }
+                };
+            })
+        }));
+
+        try {
+            const noClashRes = await request(app)
+                .post('/api/v1/ai/check-clashes')
+                .set('Authorization', `Bearer ${token}`)
+                .send({ currentMedicines: ['Metformin 500mg'], newMedicine: 'Azithromycin 500mg' });
+            expect(noClashRes.status).toBe(200);
+            expect(noClashRes.body.clash).toBe(false);
+            expect(noClashRes.body.result).toBe('NO_CLASH');
+            expect(noClashRes.body.source).toBe('gemini');
+            expect(callCount).toBe(2); // Retried once after 503
+
+            const clashRes = await request(app)
+                .post('/api/v1/ai/check-clashes')
+                .set('Authorization', `Bearer ${token}`)
+                .send({ currentMedicines: ['Simvastatin 20mg'], newMedicine: 'Clarithromycin 500mg' });
+            expect(clashRes.status).toBe(200);
+            expect(clashRes.body.clash).toBe(true);
+            expect(clashRes.body.result).toBe('CLASH: Clarithromycin inhibits Simvastatin CYP3A4 metabolism.');
+            expect(clashRes.body.source).toBe('gemini');
+        } finally {
+            spy.mockRestore();
+            if (prevKey !== undefined) process.env.GEMINI_API_KEY = prevKey;
+            else delete process.env.GEMINI_API_KEY;
+        }
+    });
+
+    test('POST /api/v1/ai/chat rejects whitespace-only history and returns Gemini reply when mocked', async () => {
+        const prevKey = process.env.GEMINI_API_KEY;
+        process.env.GEMINI_API_KEY = 'test-dummy-key';
+
+        const { token } = await createAndLogin({
+            username: 'Chat User',
+            email: 'chatuser@pat.com',
+            role: 'Patient'
+        });
+
+        const spy = jest.spyOn(GoogleGenerativeAI.prototype, 'getGenerativeModel').mockImplementation(() => ({
+            generateContent: jest.fn(async () => ({
+                response: { text: () => 'Hare Krishna! Drink warm water and rest well.' }
+            }))
+        }));
+
+        try {
+            const emptyRes = await request(app)
+                .post('/api/v1/ai/chat')
+                .set('Authorization', `Bearer ${token}`)
+                .send({ history: [{ role: 'user', text: '   ' }] });
+            expect(emptyRes.status).toBe(400);
+
+            const okRes = await request(app)
+                .post('/api/v1/ai/chat')
+                .set('Authorization', `Bearer ${token}`)
+                .send({
+                    history: [
+                        { role: 'model', text: 'Namaste! How can I help?' },
+                        { role: 'user', text: 'Tips for mild cough?' }
+                    ],
+                    systemInstruction: 'You are Vaidya.'
+                });
+            expect(okRes.status).toBe(200);
+            expect(okRes.body.source).toBe('gemini');
+            expect(okRes.body.reply).toContain('Hare Krishna');
+        } finally {
+            spy.mockRestore();
+            if (prevKey !== undefined) process.env.GEMINI_API_KEY = prevKey;
+            else delete process.env.GEMINI_API_KEY;
+        }
     });
 });
