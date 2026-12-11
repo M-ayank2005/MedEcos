@@ -743,7 +743,7 @@ const seedDatabase = async (mongoUri = process.env.MONGO_URI) => {
     // ---------------------------------------------------------
     // 10. LabTestOrders (4 Orders) + Health Vault Sync
     // ---------------------------------------------------------
-    const sampleReportUrl = 'https://res.cloudinary.com/demo/image/upload/sample.pdf';
+    const sampleReportUrl = 'https://res.cloudinary.com/dnkxy7as1/raw/upload/v1797013678/medecos_reports/Charak_CBC_Report_Mayank_Mishra.pdf';
     const completedOrder = await LabTestOrder.create({
         patientId: patients[0]._id,
         patientName: patients[0].username,
@@ -753,11 +753,12 @@ const seedDatabase = async (mongoUri = process.env.MONGO_URI) => {
         prescriptionId: prescriptions[0]._id,
         status: 'Completed',
         dateCompleted: now,
-        notes: 'Mildly elevated lymphocytes consistent with resolving viral fever. Hydration advised.',
-        resultSummary: 'Hemoglobin 14.2 g/dL, WBC 9,800 /uL, Platelets 2.15 lakh/uL',
+        notes: 'Mild borderline lymphocytosis (41%) consistent with resolving viral fever. Hb, RBC, and Platelets normal.',
+        resultSummary: 'Hemoglobin 14.2 g/dL, WBC 9,800 /uL, Lymphocytes 41% (Borderline High), Platelets 2.15 lakh/uL',
         structuredResults: [
             { parameter: 'Hemoglobin', value: '14.2', unit: 'g/dL', referenceRange: '13.0 - 17.0', flag: 'Normal' },
             { parameter: 'WBC Count', value: '9800', unit: '/uL', referenceRange: '4000 - 11000', flag: 'Normal' },
+            { parameter: 'Lymphocytes', value: '41', unit: '%', referenceRange: '20 - 40', flag: 'Borderline High' },
             { parameter: 'Platelets', value: '215000', unit: '/uL', referenceRange: '150000 - 450000', flag: 'Normal' }
         ],
         reportPdf: sampleReportUrl
