@@ -8,7 +8,8 @@ const medicineHistorySchema = new mongoose.Schema({
     },
     abhaId: {
         type: String,
-        required: true
+        required: false,
+        default: null
     },
     medicineId: {
         type: String,

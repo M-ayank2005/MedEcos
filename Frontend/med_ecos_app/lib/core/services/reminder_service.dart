@@ -279,34 +279,86 @@ class ReminderService {
 
     // Now cross-reference with today's history
     final history = await api.getMedicineHistory();
-    
+    matchHistoryToDoses(todayDoses, history, currentTime: now);
+
+    await sortMedicineDoses(todayDoses);
+    return todayDoses;
+  }
+
+  /// Cross-references [todayDoses] with [history] logs for the current local day,
+  /// preferring exact medicineId and closest timestamp matches without reusing a log.
+  static void matchHistoryToDoses(
+    List<MedicineDose> todayDoses,
+    List<dynamic> history, {
+    DateTime? currentTime,
+  }) {
+    final now = currentTime ?? DateTime.now();
     final todayStart = DateTime(now.year, now.month, now.day);
-    
-    for (var dose in todayDoses) {
-      bool foundLog = false;
-      for (var h in history) {
-        if (h['medicineName'] == dose.medicineName) {
-          final logTime = DateTime.parse(h['takenTime']).toLocal();
-          if (logTime.year == todayStart.year && logTime.month == todayStart.month && logTime.day == todayStart.day) {
-            final diff = logTime.difference(dose.expectedTime).inHours.abs();
-            if (diff <= 4) {
-               dose.status = h['status'] ?? 'TAKEN';
-               foundLog = true;
-               break;
-            }
-          }
+
+    final candidates = <_DoseHistoryMatch>[];
+    for (int dIdx = 0; dIdx < todayDoses.length; dIdx++) {
+      final dose = todayDoses[dIdx];
+      final doseName = dose.medicineName.toLowerCase().trim();
+      final doseId = dose.medicineId.trim();
+
+      for (int hIdx = 0; hIdx < history.length; hIdx++) {
+        final h = history[hIdx];
+        if (h is! Map) continue;
+
+        final hName = (h['medicineName']?.toString() ?? '').toLowerCase().trim();
+        final hId = (h['medicineId']?.toString() ?? '').trim();
+        final idMatch = doseId.isNotEmpty && hId.isNotEmpty && hId != 'unknown' && hId == doseId;
+        final nameMatch = doseName.isNotEmpty && hName == doseName;
+        if (!idMatch && !nameMatch) continue;
+
+        final parsed = DateTime.tryParse(h['takenTime']?.toString() ?? '');
+        if (parsed == null) continue;
+        final logTime = parsed.toLocal();
+
+        if (logTime.year != todayStart.year ||
+            logTime.month != todayStart.month ||
+            logTime.day != todayStart.day) {
+          continue;
+        }
+
+        final diffMinutes = logTime.difference(dose.expectedTime).inMinutes.abs();
+        if (diffMinutes <= 240) {
+          candidates.add(_DoseHistoryMatch(
+            doseIndex: dIdx,
+            historyIndex: hIdx,
+            idMismatch: idMatch ? 0 : 1,
+            diffMinutes: diffMinutes,
+            status: h['status']?.toString() ?? 'TAKEN',
+          ));
         }
       }
+    }
 
-      if (!foundLog) {
+    candidates.sort((a, b) {
+      final idCmp = a.idMismatch.compareTo(b.idMismatch);
+      if (idCmp != 0) return idCmp;
+      return a.diffMinutes.compareTo(b.diffMinutes);
+    });
+
+    final matchedDoses = <int>{};
+    final usedHistory = <int>{};
+    for (final c in candidates) {
+      if (matchedDoses.contains(c.doseIndex) || usedHistory.contains(c.historyIndex)) {
+        continue;
+      }
+      todayDoses[c.doseIndex].status = c.status;
+      matchedDoses.add(c.doseIndex);
+      usedHistory.add(c.historyIndex);
+    }
+
+    for (int dIdx = 0; dIdx < todayDoses.length; dIdx++) {
+      if (!matchedDoses.contains(dIdx)) {
+        final dose = todayDoses[dIdx];
         if (now.isAfter(dose.expectedTime.add(const Duration(hours: 1)))) {
           dose.status = 'MISSED';
         }
       }
     }
-
-    await sortMedicineDoses(todayDoses);
-    return todayDoses;
   }
 
   Future<void> sortMedicineDoses(List<MedicineDose> doses) async {
@@ -641,4 +693,20 @@ class ReminderService {
       );
     } catch (_) {}
   }
+}
+
+class _DoseHistoryMatch {
+  final int doseIndex;
+  final int historyIndex;
+  final int idMismatch;
+  final int diffMinutes;
+  final String status;
+
+  const _DoseHistoryMatch({
+    required this.doseIndex,
+    required this.historyIndex,
+    required this.idMismatch,
+    required this.diffMinutes,
+    required this.status,
+  });
 }

@@ -326,7 +326,7 @@ class ApiService {
       final body = jsonEncode({
         'medicineId': medicineId,
         'medicineName': medicineName,
-        'takenTime': takenTime.toIso8601String(),
+        'takenTime': takenTime.toUtc().toIso8601String(),
         'status': status,
       });
       final response = await http.post(
@@ -556,7 +556,7 @@ class ApiService {
         body: jsonEncode({
           'medicineId': medicineId,
           'medicineName': medicineName,
-          'takenTime': DateTime.now().toIso8601String(),
+          'takenTime': DateTime.now().toUtc().toIso8601String(),
           'status': status,
         }),
       );

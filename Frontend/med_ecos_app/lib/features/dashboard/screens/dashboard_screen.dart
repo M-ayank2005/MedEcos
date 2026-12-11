@@ -1343,15 +1343,32 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 children: [
                   ElevatedButton.icon(
                     onPressed: () async {
+                      final previousStatuses = group.allDoses.map((d) => d.status).toList();
                       setState(() {
                         for (final d in group.allDoses) {
                           d.status = 'TAKEN';
                         }
                       });
-                      for (final d in group.allDoses) {
-                        await ReminderService().logDose(d, 'TAKEN');
+                      try {
+                        for (final d in group.allDoses) {
+                          await ReminderService().logDose(d, 'TAKEN');
+                        }
+                        await _fetchPatientData();
+                      } catch (e) {
+                        if (mounted) {
+                          setState(() {
+                            for (int i = 0; i < group.allDoses.length; i++) {
+                              group.allDoses[i].status = previousStatuses[i];
+                            }
+                          });
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text('Could not save dose: $e'),
+                              backgroundColor: Colors.red,
+                            ),
+                          );
+                        }
                       }
-                      _fetchPatientData();
                     },
                     icon: const Icon(Icons.check, size: 15),
                     label: const Text('Take Dose', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold)),
