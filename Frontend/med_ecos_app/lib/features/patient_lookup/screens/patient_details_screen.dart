@@ -13,7 +13,10 @@ import '../../billing/screens/pharmacist_billing_screen.dart';
 import '../../../core/utils/medicine_utils.dart';
 import 'package:intl/intl.dart';
 import '../../../core/widgets/medecos_loader.dart';
+import '../../health_vault/models/document_model.dart';
+import '../../health_vault/screens/document_viewer_screen.dart';
 import '../../sharing/services/consent_share_service.dart';
+import '../../sharing/widgets/request_consent_dialog.dart';
 
 class PatientDetailsScreen extends StatefulWidget {
   final String patientId;
@@ -29,9 +32,11 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> {
   Patient? _patient;
   List<dynamic> _prescriptions = [];
   List<dynamic> _labOrders = [];
+  List<MedicalDocumentModel> _vaultDocuments = [];
   bool _loading = true;
   bool _consentRequired = false;
-  bool _requestingConsent = false;
+  bool _labConsentRequired = false;
+  bool _vaultConsentRequired = false;
 
   @override
   void initState() {
@@ -56,14 +61,18 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> {
 
     List<dynamic> prescriptionsFromServer = [];
     List<dynamic> labOrdersFromServer = [];
+    List<MedicalDocumentModel> vaultDocsFromServer = [];
     bool consentRequired = false;
+    bool labConsentRequired = false;
+    bool vaultConsentRequired = false;
+
     try {
       prescriptionsFromServer = await ApiService().fetchAllPrescriptionsForPatient(widget.patientId);
     } on ConsentRequiredException catch (_) {
       consentRequired = true;
     }
 
-    if (_userRole == 'Doctor' && !consentRequired) {
+    if (_userRole == 'Doctor') {
       try {
         final token = prefs.getString('jwt_token') ?? '';
         final labRes = await http.get(
@@ -72,7 +81,20 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> {
         );
         if (labRes.statusCode == 200) {
           labOrdersFromServer = jsonDecode(labRes.body) as List<dynamic>;
+        } else if (labRes.statusCode == 403) {
+          labConsentRequired = true;
         }
+      } catch (_) {}
+    }
+
+    if (_userRole == 'Doctor' || _userRole == 'Pharmacist' || _userRole == 'Pathologist') {
+      try {
+        final rawDocs = await ConsentShareService().getPatientVaultDocuments(widget.patientId);
+        vaultDocsFromServer = rawDocs
+            .map((e) => MedicalDocumentModel.fromMap(e as Map<String, dynamic>))
+            .toList();
+      } on ConsentRequiredException catch (_) {
+        vaultConsentRequired = true;
       } catch (_) {}
     }
 
@@ -80,30 +102,33 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> {
       setState(() {
         _prescriptions = prescriptionsFromServer;
         _labOrders = labOrdersFromServer;
+        _vaultDocuments = vaultDocsFromServer;
         _consentRequired = consentRequired;
+        _labConsentRequired = labConsentRequired;
+        _vaultConsentRequired = vaultConsentRequired;
         _loading = false;
       });
     }
   }
 
-  Future<void> _requestConsent() async {
-    setState(() => _requestingConsent = true);
-    try {
-      await ConsentShareService().requestConsent(
-        patientIdentifier: widget.patientId,
-        purpose: 'Consultation & medical history review',
+  Future<void> _openRequestConsentDialog({
+    List<String>? initialScopes,
+    String? initialPurpose,
+  }) async {
+    final sent = await RequestConsentDialog.show(
+      context,
+      initialPatientIdentifier: widget.patientId,
+      patientName: _patient?.name,
+      initialScopes: initialScopes,
+      initialPurpose: initialPurpose,
+      role: _userRole,
+    );
+    if (sent == true && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Consent request sent to patient. Once approved, tap Refresh Status.'),
+        ),
       );
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Consent request sent to patient. Once approved, tap refresh.')),
-        );
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
-      }
-    } finally {
-      if (mounted) setState(() => _requestingConsent = false);
     }
   }
 
@@ -115,6 +140,13 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> {
     return Scaffold(
       appBar: AppBar(
         title: const Text("Patient Details"),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.refresh),
+            tooltip: 'Refresh Consent & Records',
+            onPressed: _loadData,
+          ),
+        ],
       ),
       body: SingleChildScrollView(
         padding: const EdgeInsets.all(24),
@@ -163,11 +195,12 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> {
             const SizedBox(height: 32),
             
             // Actions
-            Row(
+            Wrap(
+              spacing: 12,
+              runSpacing: 12,
               children: [
-              if (_userRole == 'Doctor') ...[
-                Expanded(
-                  child: ElevatedButton.icon(
+                if (_userRole == 'Doctor')
+                  ElevatedButton.icon(
                     onPressed: () async {
                       final result = await Navigator.push(context, MaterialPageRoute(builder: (_) => doctor.PrescriptionFormScreen(
                         patientId: widget.patientId,
@@ -181,14 +214,11 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> {
                     label: const Text("Write Prescription"),
                     style: ElevatedButton.styleFrom(
                       backgroundColor: AppColors.accent,
-                      padding: const EdgeInsets.symmetric(vertical: 20),
+                      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
                     ),
                   ),
-                ),
-              ],
-              if (_userRole == 'Pharmacist') ...[
-                Expanded(
-                  child: ElevatedButton.icon(
+                if (_userRole == 'Pharmacist')
+                  ElevatedButton.icon(
                     onPressed: () {
                       Navigator.push(context, MaterialPageRoute(builder: (_) => PharmacistBillingScreen(
                         initialAbhaId: widget.patientId,
@@ -199,12 +229,18 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> {
                     style: ElevatedButton.styleFrom(
                       backgroundColor: Colors.green,
                       foregroundColor: Colors.white,
-                      padding: const EdgeInsets.symmetric(vertical: 20),
+                      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
                     ),
+                  ),
+                OutlinedButton.icon(
+                  onPressed: () => _openRequestConsentDialog(),
+                  icon: const Icon(Icons.lock_open),
+                  label: const Text("Request Reports / Consent"),
+                  style: OutlinedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
                   ),
                 ),
               ],
-            ],
             ),
 
             const SizedBox(height: 32),
@@ -226,7 +262,7 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> {
                           const SizedBox(width: 10),
                           const Expanded(
                             child: Text(
-                              'Patient Consent Required',
+                              'Patient Consent Required for Prescriptions',
                               style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
                             ),
                           ),
@@ -234,18 +270,19 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> {
                       ),
                       const SizedBox(height: 8),
                       const Text(
-                        'MedEcos enforces time-limited, patient-approved consent before displaying historical prescriptions and Health Vault documents.',
+                        'MedEcos enforces time-limited, patient-approved consent before displaying historical prescriptions, lab reports, and Health Vault documents.',
                         style: TextStyle(fontSize: 13),
                       ),
                       const SizedBox(height: 14),
-                      Row(
+                      Wrap(
+                        spacing: 12,
+                        runSpacing: 8,
                         children: [
                           ElevatedButton.icon(
-                            onPressed: _requestingConsent ? null : _requestConsent,
+                            onPressed: () => _openRequestConsentDialog(),
                             icon: const Icon(Icons.send),
-                            label: Text(_requestingConsent ? 'Sending...' : 'Request Consent'),
+                            label: const Text('Request Consent'),
                           ),
-                          const SizedBox(width: 12),
                           OutlinedButton.icon(
                             onPressed: _loadData,
                             icon: const Icon(Icons.refresh),
@@ -313,11 +350,31 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> {
                 );
               },
             ),
-            if (_userRole == 'Doctor' && !_consentRequired) ...[
+            if (_userRole == 'Doctor') ...[
               const SizedBox(height: 32),
               Text("Diagnostic Lab Reports", style: Theme.of(context).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.bold)),
               const SizedBox(height: 12),
-              if (_labOrders.isEmpty)
+              if (_labConsentRequired)
+                Card(
+                  color: Colors.amber.shade50,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    side: BorderSide(color: Colors.amber.shade300),
+                  ),
+                  child: ListTile(
+                    leading: Icon(Icons.lock_outline, color: Colors.amber.shade800),
+                    title: const Text('Lab Reports Consent Required', style: TextStyle(fontWeight: FontWeight.bold)),
+                    subtitle: const Text('Ask patient to approve LAB_REPORTS scope to inspect diagnostic reports.'),
+                    trailing: ElevatedButton(
+                      onPressed: () => _openRequestConsentDialog(
+                        initialScopes: const ['LAB_REPORTS'],
+                        initialPurpose: 'Review diagnostic lab reports for clinical evaluation',
+                      ),
+                      child: const Text('Request'),
+                    ),
+                  ),
+                )
+              else if (_labOrders.isEmpty)
                 const Text("No lab reports found for this patient.")
               else
                 ..._labOrders.map((order) {
@@ -350,6 +407,60 @@ class _PatientDetailsScreenState extends State<PatientDetailsScreen> {
                   );
                 }),
             ],
+            const SizedBox(height: 32),
+            Text("Health Vault Documents & Uploaded Reports", style: Theme.of(context).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.bold)),
+            const SizedBox(height: 12),
+            if (_vaultConsentRequired)
+              Card(
+                color: Colors.amber.shade50,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                  side: BorderSide(color: Colors.amber.shade300),
+                ),
+                child: ListTile(
+                  leading: Icon(Icons.folder_shared_outlined, color: Colors.amber.shade800),
+                  title: const Text('Health Vault Access Required', style: TextStyle(fontWeight: FontWeight.bold)),
+                  subtitle: const Text('Request patient consent to view uploaded prescriptions, lab PDFs, and discharge summaries.'),
+                  trailing: ElevatedButton(
+                    onPressed: () => _openRequestConsentDialog(
+                      initialScopes: const ['VAULT_DOCUMENTS'],
+                      initialPurpose: 'Review patient-uploaded prescriptions and Health Vault reports',
+                    ),
+                    child: const Text('Request'),
+                  ),
+                ),
+              )
+            else if (_vaultDocuments.isEmpty)
+              const Text("No shared Health Vault documents found.")
+            else
+              ..._vaultDocuments.map((doc) {
+                return Card(
+                  margin: const EdgeInsets.only(bottom: 10),
+                  child: ListTile(
+                    leading: CircleAvatar(
+                      backgroundColor: doc.isPdf ? Colors.red.shade50 : Colors.blue.shade50,
+                      child: Icon(
+                        doc.isPdf ? Icons.picture_as_pdf : Icons.image,
+                        color: doc.isPdf ? Colors.red : Colors.blue,
+                      ),
+                    ),
+                    title: Text(doc.title, style: const TextStyle(fontWeight: FontWeight.bold)),
+                    subtitle: Text(
+                      '${doc.category} • ${doc.fileType.toUpperCase()} • ${DateFormat.yMMMd().format(doc.uploadDate)}'
+                      '${doc.notes.isNotEmpty ? '\n${doc.notes}' : ''}',
+                    ),
+                    trailing: const Icon(Icons.open_in_new),
+                    onTap: () {
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => DocumentViewerScreen(document: doc),
+                        ),
+                      );
+                    },
+                  ),
+                );
+              }),
           ],
         ),
       ),

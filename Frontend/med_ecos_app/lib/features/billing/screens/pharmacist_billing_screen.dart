@@ -8,6 +8,7 @@ import '../../../core/utils/constants.dart';
 import '../services/billing_pdf_service.dart';
 import 'package:flutter/services.dart';
 import '../../../core/widgets/medecos_loader.dart';
+import '../../sharing/widgets/request_consent_dialog.dart';
 class PharmacistBillingScreen extends StatefulWidget {
   final String? initialAbhaId;
   const PharmacistBillingScreen({super.key, this.initialAbhaId});
@@ -26,6 +27,7 @@ class _PharmacistBillingScreenState extends State<PharmacistBillingScreen> {
 
   
   bool _loading = false;
+  bool _consentRequired = false;
   String? _patientName;
   String? _abhaId;
   String? _prescriptionId;
@@ -88,6 +90,7 @@ class _PharmacistBillingScreenState extends State<PharmacistBillingScreen> {
     
     setState(() {
       _loading = true;
+      _consentRequired = false;
       _patientName = null;
       _abhaId = _abhaController.text.trim();
       _prescriptions = [];
@@ -96,41 +99,53 @@ class _PharmacistBillingScreenState extends State<PharmacistBillingScreen> {
     try {
       final prefs = await SharedPreferences.getInstance();
       final token = prefs.getString('jwt_token') ?? '';
-      
-      // Fetch user profile based on ABHA ID (assuming endpoint exists, or fallback to mock)
-      // For now, let's just fetch prescriptions for this abhaId. The Pharmacist doesn't have a direct patient lookup by ABHA
-      // Wait, we can fetch prescriptions and derive the name from them, or use a guest.
+
       final response = await http.get(
-        Uri.parse('${AppConstants.apiBaseUrl}/api/v1/pharmacist/prescriptions'),
+        Uri.parse('${AppConstants.apiBaseUrl}/api/v1/pharmacist/patients/$_abhaId/prescriptions'),
         headers: {'Authorization': 'Bearer $token'},
       );
-      
-      debugPrint("Prescriptions API returned: ${response.statusCode} - ${response.body}");
 
       if (response.statusCode == 200) {
         final List<dynamic> allPrescriptions = jsonDecode(response.body);
-        final patientPrescriptions = allPrescriptions.where((p) => p['abhaId'] == _abhaId).toList();
-        
-        // Fetch patient details to get the name
-        final patientResponse = await http.get(
-          Uri.parse('${AppConstants.apiBaseUrl}/api/v1/pharmacist/patients'),
-          headers: {'Authorization': 'Bearer $token'},
-        );
+        final unfulfilled = allPrescriptions.where((p) => p['fulfillmentStatus'] != 'Fulfilled').toList();
 
-        String? foundName;
-        if (patientResponse.statusCode == 200) {
-          final List<dynamic> patients = jsonDecode(patientResponse.body);
-          try {
-            final patient = patients.firstWhere((p) => p['abhaId'] == _abhaId);
-            foundName = patient['username'];
-          } catch (e) {}
+        String? foundName = allPrescriptions.isNotEmpty ? allPrescriptions.first['patientName']?.toString() : null;
+        if (foundName == null || foundName.isEmpty) {
+          final patientResponse = await http.get(
+            Uri.parse('${AppConstants.apiBaseUrl}/api/v1/pharmacist/patients'),
+            headers: {'Authorization': 'Bearer $token'},
+          );
+          if (patientResponse.statusCode == 200) {
+            final List<dynamic> patients = jsonDecode(patientResponse.body);
+            try {
+              final patient = patients.firstWhere((p) => p['abhaId'] == _abhaId || p['_id'] == _abhaId);
+              foundName = patient['username'];
+            } catch (_) {}
+          }
         }
-        
+
         if (mounted) {
           setState(() {
-            _prescriptions = patientPrescriptions;
-            _patientName = foundName ?? "Unknown Patient";
+            _prescriptions = unfulfilled;
+            _patientName = (foundName != null && foundName.isNotEmpty) ? foundName : "Patient ($_abhaId)";
+            _consentRequired = false;
           });
+        }
+      } else if (response.statusCode == 403) {
+        final data = jsonDecode(response.body);
+        if (mounted) {
+          setState(() {
+            _consentRequired = true;
+            _patientName = (data is Map && data['patient'] is Map)
+                ? (data['patient']['username']?.toString() ?? 'Patient ($_abhaId)')
+                : 'Patient ($_abhaId)';
+          });
+        }
+      } else if (response.statusCode == 404) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('No patient found with that ABHA ID.')),
+          );
         }
       } else {
         if (mounted) {
@@ -449,6 +464,57 @@ class _PharmacistBillingScreenState extends State<PharmacistBillingScreen> {
                   if (_patientName != null) ...[
                     const SizedBox(height: 16),
                     Text("Patient: $_patientName", style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.blue)),
+                  ],
+                  if (_consentRequired && _abhaId != null) ...[
+                    const SizedBox(height: 12),
+                    Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: Colors.amber.shade50,
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: Colors.amber.shade300),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text(
+                            'Patient consent is required to view prescriptions before dispensing medicines.',
+                            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                          ),
+                          const SizedBox(height: 8),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              ElevatedButton.icon(
+                                onPressed: () async {
+                                  final sent = await RequestConsentDialog.show(
+                                    context,
+                                    initialPatientIdentifier: _abhaId,
+                                    patientName: _patientName,
+                                    initialScopes: const ['PRESCRIPTIONS', 'ALLERGIES_PROFILE'],
+                                    initialPurpose: 'Access patient prescriptions to dispense prescribed medicines',
+                                    role: 'Pharmacist',
+                                  );
+                                  if (sent == true && mounted) {
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      const SnackBar(content: Text('Prescription access request sent to patient.')),
+                                    );
+                                  }
+                                },
+                                icon: const Icon(Icons.send, size: 16),
+                                label: const Text('Request Prescription Access'),
+                              ),
+                              OutlinedButton.icon(
+                                onPressed: _searchPatient,
+                                icon: const Icon(Icons.refresh, size: 16),
+                                label: const Text('Refresh'),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
                   ],
                   if (_prescriptions.isNotEmpty) ...[
                     const SizedBox(height: 16),

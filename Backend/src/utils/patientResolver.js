@@ -13,6 +13,12 @@ async function resolvePatient(identifier) {
     let patient = await User.findOne({ abhaId: trimmed, role: 'Patient' }).select('-password -privateKey -aadhaarNumber');
     if (patient) return patient;
 
+    if (trimmed.includes('@')) {
+        const escaped = trimmed.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        patient = await User.findOne({ email: new RegExp(`^${escaped}$`, 'i'), role: 'Patient' }).select('-password -privateKey -aadhaarNumber');
+        if (patient) return patient;
+    }
+
     if (mongoose.Types.ObjectId.isValid(trimmed)) {
         patient = await User.findOne({ _id: trimmed, role: 'Patient' }).select('-password -privateKey -aadhaarNumber');
     }

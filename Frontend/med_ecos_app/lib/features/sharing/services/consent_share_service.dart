@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
+import '../../../core/services/api_service.dart';
 import '../../../core/utils/constants.dart';
 
 class ConsentShareService {
@@ -39,6 +40,7 @@ class ConsentShareService {
     required String purpose,
     List<String>? scopes,
     int durationMinutes = 120,
+    bool canDownload = false,
   }) async {
     final headers = await _headers();
     final res = await http.post(
@@ -49,11 +51,47 @@ class ConsentShareService {
         'purpose': purpose,
         if (scopes != null) 'scopes': scopes,
         'durationMinutes': durationMinutes,
+        'permissions': {
+          'canView': true,
+          'canDownload': canDownload,
+        },
       }),
     );
     final data = jsonDecode(res.body) as Map<String, dynamic>;
     if (res.statusCode == 201) return data;
     throw Exception(data['message'] ?? 'Failed to request consent');
+  }
+
+  Future<List<dynamic>> getReceivedConsents() async {
+    final headers = await _headers();
+    final res = await http.get(
+      Uri.parse('${AppConstants.apiBaseUrl}/api/v1/consents/received'),
+      headers: headers,
+    );
+    if (res.statusCode == 200) {
+      return jsonDecode(res.body) as List<dynamic>;
+    }
+    throw Exception('Failed to load received consents');
+  }
+
+  Future<List<dynamic>> getPatientVaultDocuments(String patientId) async {
+    final headers = await _headers();
+    final uri = Uri.parse('${AppConstants.apiBaseUrl}/api/v1/vault/documents')
+        .replace(queryParameters: {'patientId': patientId});
+    final res = await http.get(uri, headers: headers);
+    if (res.statusCode == 200) {
+      return jsonDecode(res.body) as List<dynamic>;
+    }
+    if (res.statusCode == 403) {
+      final err = jsonDecode(res.body);
+      if (err is Map && err['consentRequired'] == true) {
+        throw ConsentRequiredException(
+          err['message']?.toString() ?? 'Patient consent is required to view Health Vault documents.',
+          err['patient'] as Map<String, dynamic>?,
+        );
+      }
+    }
+    throw Exception('Failed to load patient Health Vault documents');
   }
 
   Future<Map<String, dynamic>> grantConsent({

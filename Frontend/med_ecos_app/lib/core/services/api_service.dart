@@ -205,9 +205,14 @@ class ApiService {
 
   Future<List<Prescription>> fetchAllPrescriptionsForPatient(String patientId) async {
     try {
+      final prefs = await SharedPreferences.getInstance();
+      final role = prefs.getString('user_role') ?? 'Doctor';
       final headers = await _getHeaders();
       final baseUrl = await _baseUrl;
-      final response = await http.get(Uri.parse('$baseUrl/prescriptions/$patientId'), headers: headers);
+      final endpoint = role == 'Pharmacist'
+          ? '$baseUrl/patients/$patientId/prescriptions'
+          : '$baseUrl/prescriptions/$patientId';
+      final response = await http.get(Uri.parse(endpoint), headers: headers);
       if (response.statusCode == 403) {
         final err = jsonDecode(response.body);
         if (err is Map && err['consentRequired'] == true) {

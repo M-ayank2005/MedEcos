@@ -4,6 +4,7 @@ import '../../../core/services/api_service.dart';
 import '../../../core/models/patient_model.dart';
 import 'patient_details_screen.dart';
 import '../widgets/add_patient_dialog.dart';
+import '../../sharing/widgets/request_consent_dialog.dart';
 
 class PatientLookupScreen extends StatefulWidget {
   const PatientLookupScreen({super.key});
@@ -13,6 +14,13 @@ class PatientLookupScreen extends StatefulWidget {
 }
 
 class _PatientLookupScreenState extends State<PatientLookupScreen> {
+  @override
+  void initState() {
+    super.initState();
+    ApiService().loadData().then((_) {
+      if (mounted) setState(() {});
+    });
+  }
 
   void _navigateToDetails(String patientId) {
     Navigator.push(
@@ -247,6 +255,19 @@ class _PatientLookupScreenState extends State<PatientLookupScreen> {
                   ),
                 ),
               ],
+            ),
+            const SizedBox(height: 12),
+            ElevatedButton.icon(
+              onPressed: () async {
+                final sent = await RequestConsentDialog.show(context, role: 'Pharmacist');
+                if (sent == true && mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('Consent request sent to patient!')),
+                  );
+                }
+              },
+              icon: const Icon(Icons.lock_open, size: 18),
+              label: const Text("Ask Patient for Prescriptions / Reports"),
             ),
           ],
         ),

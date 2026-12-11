@@ -5,6 +5,7 @@ import '../../../core/theme/app_colors.dart';
 import '../../../core/utils/constants.dart';
 import 'doctor_prescription_form_screen.dart';
 import 'prescription_details_screen.dart';
+import '../../sharing/widgets/request_consent_dialog.dart';
 
 class PrescriptionListScreen extends StatefulWidget {
   const PrescriptionListScreen({super.key});
@@ -28,12 +29,34 @@ class _PrescriptionListScreenState extends State<PrescriptionListScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                "Prescription History",
-                style: Theme.of(context).textTheme.headlineMedium?.copyWith(
-                      fontWeight: FontWeight.bold,
-                      color: AppColors.textPrimary,
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Expanded(
+                    child: Text(
+                      "Prescription History",
+                      style: Theme.of(context).textTheme.headlineMedium?.copyWith(
+                            fontWeight: FontWeight.bold,
+                            color: AppColors.textPrimary,
+                          ),
                     ),
+                  ),
+                  ElevatedButton.icon(
+                    onPressed: () async {
+                      final sent = await RequestConsentDialog.show(
+                        context,
+                        role: 'Doctor',
+                      );
+                      if (sent == true && mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(content: Text('Consent request sent to patient!')),
+                        );
+                      }
+                    },
+                    icon: const Icon(Icons.lock_open, size: 18),
+                    label: const Text("Request Reports"),
+                  ),
+                ],
               ),
               const SizedBox(height: 16),
               TextField(
