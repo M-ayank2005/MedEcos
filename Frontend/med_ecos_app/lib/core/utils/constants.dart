@@ -2,7 +2,7 @@ class AppConstants {
   // Configurable via --dart-define=API_BASE_URL=http://10.0.2.2:5000
   static const String apiBaseUrl = String.fromEnvironment(
     'API_BASE_URL',
-    defaultValue: 'https://medecos-backend.onrender.com',
+    defaultValue: 'https://medecos-sag4.onrender.com',
   );
 
   /// Ensures a doctor's name cleanly starts with exactly one 'Dr.' prefix

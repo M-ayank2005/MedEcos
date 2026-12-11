@@ -14,6 +14,6 @@ echo "Creating dummy .env file to satisfy pubspec.yaml asset requirement..."
 touch .env
 
 echo "Building Flutter Web application..."
-flutter build web --release --dart-define=GEMINI_API_KEY=$GEMINI_API_KEY
+flutter build web --release --dart-define=API_BASE_URL="${API_BASE_URL:-https://medecos-sag4.onrender.com}"
 
 echo "Build complete! The output is located in build/web."

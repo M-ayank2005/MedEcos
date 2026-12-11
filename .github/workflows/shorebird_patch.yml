@@ -78,7 +78,7 @@ jobs:
         if: steps.check_config.outputs.enabled == 'true'
         run: |
           shorebird patch android \
-            --dart-define=API_BASE_URL=${{ secrets.API_BASE_URL }}
+            --dart-define=API_BASE_URL="${{ secrets.API_BASE_URL || 'https://medecos-sag4.onrender.com' }}"
         env:
           SHOREBIRD_TOKEN: ${{ secrets.SHOREBIRD_TOKEN }}
           SHOREBIRD_PROJECT_ID: ${{ vars.SHOREBIRD_PROJECT_ID }}
