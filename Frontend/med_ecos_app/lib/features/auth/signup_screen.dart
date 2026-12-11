@@ -443,22 +443,36 @@ class _SignupScreenState extends State<SignupScreen> {
                   child: Image.asset('assets/Icon.jpeg', height: 32, width: 32),
                 ),
                 const SizedBox(width: 12),
-                const Text('MedEcos Registration'),
+                const Flexible(
+                  child: Text(
+                    'MedEcos Registration',
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
               ],
             ),
           ),
         ),
       ),
-      body: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 400),
-          child: Padding(
-            padding: const EdgeInsets.all(24.0),
-            child: SingleChildScrollView(
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
+      body: SafeArea(
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final minHeight = constraints.maxHeight > 48 ? constraints.maxHeight - 48.0 : 0.0;
+            final minWidth = constraints.maxWidth > 48 ? constraints.maxWidth - 48.0 : 0.0;
+            return SingleChildScrollView(
+              padding: const EdgeInsets.all(24.0),
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  minWidth: minWidth,
+                  minHeight: minHeight,
+                ),
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 400),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
                 Center(
                   child: InkWell(
                     onTap: () {
@@ -642,17 +656,32 @@ class _SignupScreenState extends State<SignupScreen> {
                     Row(
                       children: [
                         Expanded(
-                          child: OutlinedButton.icon(
+                          child: OutlinedButton(
                             onPressed: _isLocating ? null : _detectLocation,
-                            icon: _isLocating
-                                ? const MedEcosLoader(size: 20)
-                                : const Icon(Icons.my_location),
-                            label: Text(_isLocating ? 'Detecting...' : 'Use My Location'),
+                            style: OutlinedButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
+                            ),
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                _isLocating
+                                    ? const MedEcosLoader(size: 20)
+                                    : const Icon(Icons.my_location, size: 18),
+                                const SizedBox(width: 6),
+                                Flexible(
+                                  child: Text(
+                                    _isLocating ? 'Detecting...' : 'Use My Location',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
                         ),
                         const SizedBox(width: 12),
                         Expanded(
-                          child: OutlinedButton.icon(
+                          child: OutlinedButton(
                             onPressed: () async {
                               final LatLng? picked = await Navigator.push(
                                 context,
@@ -665,8 +694,23 @@ class _SignupScreenState extends State<SignupScreen> {
                                 });
                               }
                             },
-                            icon: const Icon(Icons.map),
-                            label: const Text('Choose from Map'),
+                            style: OutlinedButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
+                            ),
+                            child: const Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Icon(Icons.map, size: 18),
+                                SizedBox(width: 6),
+                                Flexible(
+                                  child: Text(
+                                    'Choose from Map',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
                         ),
                       ],
@@ -786,9 +830,12 @@ class _SignupScreenState extends State<SignupScreen> {
                   child: const Text('Already have an account? Login'),
                 ),
               ],
-            ),
-            ),
-          ),
+                    ),
+                  ),
+                ),
+              ),
+            );
+          },
         ),
       ),
     );

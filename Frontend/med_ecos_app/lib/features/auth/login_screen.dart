@@ -364,18 +364,32 @@ class _LoginScreenState extends State<LoginScreen>
           ),
         ),
       ),
-      body: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 520),
-          child: FadeTransition(
-            opacity: _fadeAnim,
-            child: SingleChildScrollView(
+      body: SafeArea(
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final minHeight = constraints.maxHeight > 32 ? constraints.maxHeight - 32.0 : 0.0;
+            final minWidth = constraints.maxWidth > 48 ? constraints.maxWidth - 48.0 : 0.0;
+            return SingleChildScrollView(
               padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
-              child: _activeFlow == null
-                  ? _buildLanding()
-                  : _buildLoginFlow(),
-            ),
-          ),
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  minWidth: minWidth,
+                  minHeight: minHeight,
+                ),
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 520),
+                    child: FadeTransition(
+                      opacity: _fadeAnim,
+                      child: _activeFlow == null
+                          ? _buildLanding()
+                          : _buildLoginFlow(),
+                    ),
+                  ),
+                ),
+              ),
+            );
+          },
         ),
       ),
     );
