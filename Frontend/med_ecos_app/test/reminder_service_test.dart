@@ -113,4 +113,39 @@ void main() {
       expect(doses[1].status, 'TAKEN');
     });
   });
+
+  group('ReminderService.mergeHistoryLists', () {
+    test('keeps local fallback logs when remote history is missing them and deduplicates matches', () {
+      final morningUtc = DateTime(2026, 12, 12, 8, 0).toUtc().toIso8601String();
+      final nightUtc = DateTime(2026, 12, 12, 21, 30).toUtc().toIso8601String();
+
+      final remote = [
+        {
+          'medicineId': 'rx1_Pantoprazole',
+          'medicineName': 'Pantoprazole 40mg',
+          'takenTime': morningUtc,
+          'status': 'TAKEN',
+        },
+      ];
+      final local = [
+        {
+          'medicineId': 'rx1_Pantoprazole',
+          'medicineName': 'Pantoprazole 40mg',
+          'takenTime': morningUtc,
+          'status': 'TAKEN',
+        },
+        {
+          'medicineId': 'rx2_Paracetamol',
+          'medicineName': 'Paracetamol 500mg',
+          'takenTime': nightUtc,
+          'status': 'TAKEN',
+        },
+      ];
+
+      final merged = ReminderService.mergeHistoryLists(remote, local);
+      expect(merged.length, 2);
+      expect(merged[0]['medicineName'], 'Pantoprazole 40mg');
+      expect(merged[1]['medicineName'], 'Paracetamol 500mg');
+    });
+  });
 }

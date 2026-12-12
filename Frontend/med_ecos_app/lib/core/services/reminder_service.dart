@@ -277,12 +277,67 @@ class ReminderService {
       return !deletedReminders.contains(nameKey) && !deletedReminders.contains(idKey);
     }).toList();
 
-    // Now cross-reference with today's history
-    final history = await api.getMedicineHistory();
+    // Now cross-reference with today's history (remote + local fallback for today)
+    final remoteHistory = await api.getMedicineHistory();
+    final userId = profile['_id']?.toString() ?? prefs.getString('user_id') ?? '';
+    final localHistory = await _getLocalDoseLogs(prefs, userId, now);
+    final history = mergeHistoryLists(remoteHistory, localHistory);
     matchHistoryToDoses(todayDoses, history, currentTime: now);
 
     await sortMedicineDoses(todayDoses);
     return todayDoses;
+  }
+
+  static String _localLogKey(String userId, DateTime date) {
+    final dateStr = DateFormat('yyyy-MM-dd').format(date);
+    return 'local_dose_logs_${userId.isEmpty ? 'default' : userId}_$dateStr';
+  }
+
+  Future<List<dynamic>> _getLocalDoseLogs(
+    SharedPreferences prefs,
+    String userId,
+    DateTime now,
+  ) async {
+    final key = _localLogKey(userId, now);
+    final raw = prefs.getString(key);
+    if (raw == null || raw.isEmpty) return [];
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is List) return decoded;
+    } catch (_) {}
+    return [];
+  }
+
+  /// Merges [localHistory] fallback entries into [remoteHistory] without duplicating
+  /// entries already returned by the backend.
+  static List<dynamic> mergeHistoryLists(
+    List<dynamic> remoteHistory,
+    List<dynamic> localHistory,
+  ) {
+    final merged = List<dynamic>.from(remoteHistory);
+    for (final local in localHistory) {
+      if (local is! Map) continue;
+      final lId = (local['medicineId']?.toString() ?? '').trim();
+      final lName = (local['medicineName']?.toString() ?? '').toLowerCase().trim();
+      final lTime = DateTime.tryParse(local['takenTime']?.toString() ?? '')?.toUtc();
+      if (lTime == null) continue;
+
+      final alreadyInRemote = remoteHistory.any((r) {
+        if (r is! Map) return false;
+        final rId = (r['medicineId']?.toString() ?? '').trim();
+        final rName = (r['medicineName']?.toString() ?? '').toLowerCase().trim();
+        final sameMed = (lId.isNotEmpty && rId == lId) || (lName.isNotEmpty && rName == lName);
+        if (!sameMed) return false;
+        final rTime = DateTime.tryParse(r['takenTime']?.toString() ?? '')?.toUtc();
+        if (rTime == null) return false;
+        return rTime.difference(lTime).inMinutes.abs() <= 5;
+      });
+
+      if (!alreadyInRemote) {
+        merged.add(local);
+      }
+    }
+    return merged;
   }
 
   /// Cross-references [todayDoses] with [history] logs for the current local day,
@@ -424,8 +479,32 @@ class ReminderService {
     }
   }
 
-  Future<void> logDose(MedicineDose dose, String status) async {
-    await ApiService().logMedicineHistory(dose.medicineId, dose.medicineName, dose.expectedTime, status);
+  Future<bool> logDose(MedicineDose dose, String status) async {
+    final prefs = await SharedPreferences.getInstance();
+    final userId = prefs.getString('user_id') ?? '';
+    final key = _localLogKey(userId, DateTime.now());
+    final existing = await _getLocalDoseLogs(prefs, userId, DateTime.now());
+
+    final utcIso = dose.expectedTime.toUtc().toIso8601String();
+    final updated = List<dynamic>.from(existing)
+      ..removeWhere((item) =>
+          item is Map &&
+          item['medicineId']?.toString() == dose.medicineId &&
+          item['takenTime']?.toString() == utcIso)
+      ..add({
+        'medicineId': dose.medicineId,
+        'medicineName': dose.medicineName,
+        'takenTime': utcIso,
+        'status': status,
+      });
+    await prefs.setString(key, jsonEncode(updated));
+
+    try {
+      await ApiService().logMedicineHistory(dose.medicineId, dose.medicineName, dose.expectedTime, status);
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
 
   Future<List<Medicine>> getActiveCustomMedicineObjects() async {

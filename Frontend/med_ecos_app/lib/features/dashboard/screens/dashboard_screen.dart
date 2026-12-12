@@ -788,8 +788,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final int takenDoses = _todayDoses.where((d) => d.status == 'TAKEN').length;
     final double adherenceProgress = totalDoses > 0 ? takenDoses / totalDoses : 0.0;
 
-    final List<MedicineDose> prnDoses = _todayDoses.where((d) => d.frequencyType == 'AS_NEEDED').toList();
-    final List<MedicineDose> dailyOrWeekly = _todayDoses.where((d) => d.frequencyType != 'AS_NEEDED').toList();
+    final List<MedicineDose> takenDosesList = _todayDoses.where((d) => d.status == 'TAKEN').toList();
+    final List<MedicineDose> activeDoses = _todayDoses.where((d) => d.status != 'TAKEN').toList();
+
+    final List<MedicineDose> prnDoses = activeDoses.where((d) => d.frequencyType == 'AS_NEEDED').toList();
+    final List<MedicineDose> dailyOrWeekly = activeDoses.where((d) => d.frequencyType != 'AS_NEEDED').toList();
 
     // Group doses by Time of Day
     final List<MedicineDose> morningDoses = dailyOrWeekly.where((d) => d.expectedTime.hour < 12).toList();
@@ -813,6 +816,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final prnSlot = prnDoses.isNotEmpty
         ? TimeSlotGroup("⚡ As-Needed (PRN) / Triggers", "Take only during triggers (No missed penalty)", Colors.purple.shade700, groupDoses(prnDoses))
         : null;
+    final takenSlot = takenDosesList.isNotEmpty
+        ? TimeSlotGroup("✅ Taken", "Completed doses today", Colors.green.shade700, groupDoses(takenDosesList))
+        : null;
 
     final int nowHour = DateTime.now().hour;
     List<TimeSlotGroup> orderedSlots;
@@ -827,6 +833,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
     }
     if (prnSlot != null) {
       orderedSlots.insert(0, prnSlot);
+    }
+    if (takenSlot != null) {
+      orderedSlots.add(takenSlot);
     }
 
     final bool isMobile = MediaQuery.of(context).size.width < 600;
@@ -1343,31 +1352,24 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 children: [
                   ElevatedButton.icon(
                     onPressed: () async {
-                      final previousStatuses = group.allDoses.map((d) => d.status).toList();
                       setState(() {
                         for (final d in group.allDoses) {
                           d.status = 'TAKEN';
                         }
                       });
-                      try {
-                        for (final d in group.allDoses) {
-                          await ReminderService().logDose(d, 'TAKEN');
-                        }
-                        await _fetchPatientData();
-                      } catch (e) {
-                        if (mounted) {
-                          setState(() {
-                            for (int i = 0; i < group.allDoses.length; i++) {
-                              group.allDoses[i].status = previousStatuses[i];
-                            }
-                          });
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              content: Text('Could not save dose: $e'),
-                              backgroundColor: Colors.red,
-                            ),
-                          );
-                        }
+                      bool allSynced = true;
+                      for (final d in group.allDoses) {
+                        final synced = await ReminderService().logDose(d, 'TAKEN');
+                        if (!synced) allSynced = false;
+                      }
+                      await _fetchPatientData();
+                      if (!allSynced && mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text('Dose marked as taken locally (server sync failed).'),
+                            backgroundColor: Colors.orange,
+                          ),
+                        );
                       }
                     },
                     icon: const Icon(Icons.check, size: 15),
